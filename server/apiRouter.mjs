@@ -131,7 +131,7 @@ export async function handleApiRequest(req, res, next) {
       return sendJson(res, 200, {
         ok: true,
         status: 'healthy',
-        database: 'GVKResorts',
+        database: (process.env.MONGODB_DB_NAME || 'GVK_Resorts_DB').trim(),
         timezone: 'Asia/Kolkata',
         timestamp: new Date().toISOString(),
       });

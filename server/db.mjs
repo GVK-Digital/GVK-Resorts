@@ -48,7 +48,7 @@ function loadEnv() {
 }
 loadEnv();
 
-const DB_NAME = process.env.MONGODB_DB_NAME || 'GVKResorts';
+const DB_NAME = (process.env.MONGODB_DB_NAME || 'GVK_Resorts_DB').trim();
 
 const mongoState = globalThis.__gvkMongoState || (globalThis.__gvkMongoState = {
   client: null,
