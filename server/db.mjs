@@ -105,7 +105,14 @@ export async function connectDB() {
       ensureInitializedInBackground(mongoState.db);
       return mongoState.db;
     } catch (err) {
+      const failedClient = mongoState.client;
+      mongoState.client = null;
+      mongoState.db = null;
+      mongoState.isConnected = false;
       mongoState.connectPromise = null;
+      if (failedClient) {
+        failedClient.close().catch(() => {});
+      }
       console.error(`[MongoDB] Connection error:`, err.message);
       throw err;
     }
