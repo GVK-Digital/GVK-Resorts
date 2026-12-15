@@ -1,0 +1,10 @@
+{
+  "description": "Experience the GVK Resorts website with precise fidelity, featuring original designs, seamless booking flows, and engaging media for an authentic user experience.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}

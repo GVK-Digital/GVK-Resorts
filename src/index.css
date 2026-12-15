@@ -1,0 +1,766 @@
+@import "tailwindcss";
+
+@font-face {
+  font-family: "EB Garamond:SemiBold";
+  src: url("https://static.figma.com/font/EBGaramond_wght__1") format("woff2");
+  font-weight: 600;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Lora:Regular";
+  src: url("https://static.figma.com/font/Lora_wght__2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Lora:Medium";
+  src: url("https://static.figma.com/font/Lora_wght__2") format("woff2");
+  font-weight: 500;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Lora:SemiBold";
+  src: url("https://static.figma.com/font/Lora_wght__2") format("woff2");
+  font-weight: 600;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Playfair Display:Regular";
+  src: url("https://static.figma.com/font/PlayfairDisplay_wght__1") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Playfair Display:Medium";
+  src: url("https://static.figma.com/font/PlayfairDisplay_wght__1") format("woff2");
+  font-weight: 500;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Playfair Display:Medium Italic";
+  src: url("https://static.figma.com/font/PlayfairDisplay-Italic_wght__1") format("woff2");
+  font-style: italic;
+  font-weight: 500;
+  font-display: swap;
+}
+
+:root {
+  --font-heading: "Playfair Display:Regular", "Playfair Display", Georgia, serif;
+  --font-heading-medium: "Playfair Display:Medium", "Playfair Display", Georgia, serif;
+  --font-heading-italic: "Playfair Display:Medium Italic", "Playfair Display", Georgia, serif;
+  --font-body: "Lora:Regular", "Lora", Georgia, serif;
+  --font-body-medium: "Lora:Medium", "Lora", Georgia, serif;
+  --font-body-semibold: "Lora:SemiBold", "Lora", Georgia, serif;
+  --font-accent: "EB Garamond:SemiBold", "Playfair Display", Georgia, serif;
+
+  --brown-accent: #7c510a;
+  --charcoal-headings: #20242b;
+  --slate-gray-body-text: #4f5661;
+  --card-border: #d9dde3;
+  --cream-bg: #f7f5ef;
+
+  /* Desktop Type Scale & Responsive Typography Tokens (Playfair Display & Lora) */
+  --text-hero: clamp(2.625rem, 1.95rem + 2.2vw, 4rem);         /* Display/XL: 42px mobile -> 64px desktop */
+  --text-h1: clamp(2.375rem, 1.75rem + 1.8vw, 3.25rem);          /* H1: 38px mobile -> 52px desktop */
+  --text-h2: clamp(2rem, 1.5rem + 1.45vw, 2.75rem);              /* H2: 32px mobile -> 44px desktop */
+  --text-h3: clamp(1.625rem, 1.35rem + 0.8vw, 2rem);             /* H3: 26px mobile -> 32px desktop */
+  --text-h4: clamp(1.375rem, 1.25rem + 0.35vw, 1.5rem);          /* H4: 22px mobile -> 24px desktop */
+  --text-h5: clamp(1.0625rem, 1.02rem + 0.15vw, 1.125rem);       /* 17px -> 18px */
+  --text-body-lg: clamp(1rem, 0.94rem + 0.18vw, 1.125rem);       /* Body/Large: 16px -> 18px */
+  --text-body: clamp(0.9375rem, 0.91rem + 0.09vw, 1rem);         /* Body/Regular: 15px -> 16px */
+  --text-small: clamp(0.8125rem, 0.79rem + 0.08vw, 0.875rem);    /* Body/Small: 13px -> 14px */
+  --text-eyebrow: clamp(0.75rem, 0.7rem + 0.14vw, 0.875rem);     /* Eyebrow: 12px -> 14px desktop */
+  --text-button: 0.875rem;                                       /* 14px */
+
+  /* 8px-based Fluid Spacing & Controlled 12-Col Container (1200px @ 1440px, 1480px max) */
+  --container-content-max: 1480px;
+  --container-max: 1720px;
+  --container-px: clamp(16px, 4.5vw, 24px);
+  --space-section-y: clamp(52px, 5.5vw, 80px);
+  --space-section-gap: clamp(32px, 4.2vw, 56px);
+}
+
+@media (min-width: 640px) {
+  :root {
+    --container-px: clamp(24px, 5vw, 48px);
+  }
+}
+
+@media (min-width: 1024px) {
+  :root {
+    --container-px: clamp(40px, calc(19.2308vw - 156.923px), 120px);
+  }
+}
+
+@layer base {
+  html,
+  body {
+    width: 100%;
+    min-height: 100%;
+    background: #f7f5ef;
+    scroll-behavior: smooth;
+    overflow-x: clip;
+  }
+
+  body {
+    font-family: var(--font-body);
+    color: var(--charcoal-headings);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  [id] {
+    scroll-margin-top: 84px;
+  }
+
+  button,
+  input[type="button"],
+  input[type="submit"],
+  input[type="reset"] {
+    font-family: var(--font-body-medium);
+    font-weight: 500;
+  }
+
+  body.gvk-admin-route,
+  body.gvk-admin-route #root {
+    background: #ffffff;
+    font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    color: #20242b;
+    color-scheme: light;
+  }
+
+  body.gvk-admin-route button,
+  body.gvk-admin-route input,
+  body.gvk-admin-route select,
+  body.gvk-admin-route textarea {
+    font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+
+  body.gvk-admin-route a:focus-visible,
+  body.gvk-admin-route button:focus-visible,
+  body.gvk-admin-route input:focus-visible,
+  body.gvk-admin-route textarea:focus-visible,
+  body.gvk-admin-route select:focus-visible {
+    outline: 2px solid #253775;
+    outline-offset: 2px;
+  }
+
+  a:focus-visible,
+  button:focus-visible,
+  input:focus-visible,
+  textarea:focus-visible,
+  select:focus-visible {
+    outline: 2px solid #7c510a;
+    outline-offset: 2px;
+  }
+
+  body.gvk-drawer-open {
+    overflow: hidden;
+  }
+}
+
+/* Global button typography: Lora Medium for public site buttons (excluded on /admin which uses Inter) */
+body:not(.gvk-admin-route) button,
+body:not(.gvk-admin-route) button *,
+body:not(.gvk-admin-route) .gvk-button-52,
+body:not(.gvk-admin-route) .gvk-button-52 *,
+body:not(.gvk-admin-route) a.gvk-button-52,
+body:not(.gvk-admin-route) a.gvk-button-52 *,
+body:not(.gvk-admin-route) [data-gvk-button],
+body:not(.gvk-admin-route) [data-gvk-button] * {
+  font-family: "Lora:Medium", "Lora", Georgia, serif !important;
+  font-weight: 500 !important;
+}
+
+#root {
+  width: 100%;
+  min-height: 100vh;
+  background: #f7f5ef;
+}
+
+#root > div {
+  width: 100%;
+  min-height: 100vh;
+  overflow: clip;
+}
+
+/* ==========================================================================
+   Reusable Figma 12-Col Container & Responsive Typography Utilities
+   ========================================================================== */
+@layer components {
+  .gvk-container {
+    width: calc(100% - 2 * var(--container-px));
+    max-width: var(--container-content-max);
+    margin-inline: auto;
+    box-sizing: border-box;
+  }
+
+  .gvk-section-py {
+    padding-block: var(--space-section-y);
+  }
+
+  .gvk-section-py + .gvk-section-py {
+    padding-top: 0;
+  }
+
+  .gvk-type-hero {
+    font-family: var(--font-heading-medium);
+    font-size: var(--text-hero);
+    line-height: 1.0625;
+    font-weight: 500;
+    text-wrap: balance;
+  }
+
+  .gvk-type-h1 {
+    font-family: var(--font-heading-medium);
+    font-size: var(--text-h1);
+    line-height: 1.115;
+    font-weight: 500;
+    text-wrap: balance;
+  }
+
+  .gvk-type-h2 {
+    font-family: var(--font-heading-medium);
+    font-size: var(--text-h2);
+    line-height: 1.182;
+    font-weight: 500;
+    text-wrap: balance;
+  }
+
+  .gvk-type-h3 {
+    font-family: var(--font-heading-medium);
+    font-size: var(--text-h3);
+    line-height: 1.25;
+    font-weight: 500;
+    text-wrap: balance;
+  }
+
+  .gvk-type-h4 {
+    font-family: var(--font-heading-medium);
+    font-size: var(--text-h4);
+    line-height: 1.333;
+    font-weight: 500;
+    text-wrap: balance;
+  }
+
+  .gvk-type-eyebrow {
+    font-family: var(--font-body-medium);
+    font-size: var(--text-eyebrow);
+    font-weight: 500;
+    line-height: 1.4;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+
+  .gvk-type-body-lg {
+    font-family: var(--font-body);
+    font-size: var(--text-body-lg);
+    line-height: 1.555;
+    font-weight: 400;
+    text-wrap: pretty;
+  }
+
+  .gvk-type-body {
+    font-family: var(--font-body);
+    font-size: var(--text-body);
+    line-height: 1.625;
+    font-weight: 400;
+    text-wrap: pretty;
+  }
+
+  .gvk-type-body-sm {
+    font-family: var(--font-body);
+    font-size: var(--text-small);
+    line-height: 1.571;
+    font-weight: 400;
+    text-wrap: pretty;
+  }
+
+  .gvk-button-52 {
+    box-sizing: border-box;
+    min-height: 46px;
+    height: auto;
+    padding-block: 14px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  @media (min-width: 768px) {
+    .gvk-button-52 {
+      height: 52px;
+      min-height: 52px;
+      padding-block: 0 !important;
+    }
+  }
+}
+
+/* ==========================================================================
+   Full-Width Announcement Marquee Strip
+   ========================================================================== */
+.home-marquee-window {
+  width: 100%;
+  height: 48px;
+  background-color: #7c510a !important;
+  border-top: 1px solid rgba(255, 255, 255, 0.2);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.2);
+  overflow: hidden !important;
+  display: flex;
+  align-items: center;
+}
+
+.home-marquee-track {
+  display: flex;
+  width: max-content;
+  align-items: center;
+  animation: gvk-resort-marquee 34s linear infinite;
+  will-change: transform;
+}
+
+.resort-marquee-group {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 24px;
+  padding: 0 24px;
+  font-family: "EB Garamond:SemiBold", "Playfair Display", Georgia, serif;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 3px;
+  color: #f5ebd7;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.resort-marquee-star {
+  color: #ffc881;
+  font-style: normal;
+}
+
+@keyframes gvk-resort-marquee {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .home-marquee-track {
+    animation: none;
+  }
+}
+
+/* ==========================================================================
+   Gallery Captions, Interactive Hover Effects & Photos
+   ========================================================================== */
+.home-gallery-caption {
+  position: absolute;
+  z-index: 10;
+  inset-inline: 0;
+  bottom: 0;
+  display: flex !important;
+  min-height: 62px;
+  align-items: flex-end;
+  padding: 0 14px 12px;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0.22) 25%, rgba(0, 0, 0, 0.88) 100%);
+  color: #fff !important;
+  font-family: "Lora:SemiBold", "Lora", Georgia, serif;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 1px;
+  line-height: 1.2;
+  opacity: 1 !important;
+  visibility: visible !important;
+  box-sizing: border-box;
+  pointer-events: none;
+}
+
+.home-gallery-image,
+[data-gallery-card],
+.gvk-photo-zoom-wrap,
+:where(.home-page, .resorts-page, .experiences-page, .facilities-page, .gallery-page, .pricing-page, .contact-page, .faqs-policies-page) div:has(> img[class*="object-cover"]):not([aria-hidden]),
+:where(.home-page, .resorts-page, .experiences-page, .facilities-page, .gallery-page, .pricing-page, .contact-page, .faqs-policies-page) div:has(> img[class*="object-bottom"]):not([aria-hidden]) {
+  overflow: hidden;
+}
+
+.home-gallery-image img,
+[data-gallery-card] img,
+.gvk-photo-zoom-wrap > img,
+:where(.home-page, .resorts-page, .experiences-page, .facilities-page, .gallery-page, .pricing-page, .contact-page, .faqs-policies-page) div:has(> img[class*="object-cover"]):not([aria-hidden]) > img,
+:where(.home-page, .resorts-page, .experiences-page, .facilities-page, .gallery-page, .pricing-page, .contact-page, .faqs-policies-page) div:has(> img[class*="object-bottom"]):not([aria-hidden]) > img {
+  transform-origin: center;
+  transition: transform 950ms cubic-bezier(0.2, 0.65, 0.3, 1);
+}
+
+@media (any-hover: hover) and (prefers-reduced-motion: no-preference) {
+  .home-gallery-image:hover img,
+  [data-gallery-card]:hover img,
+  .gvk-photo-zoom-wrap:hover > img,
+  :where(.home-page, .resorts-page, .experiences-page, .facilities-page, .gallery-page, .pricing-page, .contact-page, .faqs-policies-page) div:has(> img[class*="object-cover"]):not([aria-hidden]):hover > img,
+  :where(.home-page, .resorts-page, .experiences-page, .facilities-page, .gallery-page, .pricing-page, .contact-page, .faqs-policies-page) div:has(> img[class*="object-bottom"]):not([aria-hidden]):hover > img {
+    transform: scale(1.07);
+  }
+
+  #root .gvk-button-52 {
+    transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 420ms cubic-bezier(0.22, 1, 0.36, 1),
+      background-color 260ms ease,
+      border-color 260ms ease,
+      color 260ms ease !important;
+  }
+
+  #root .gvk-button-52:hover {
+    transform: translateY(-2px) !important;
+    box-shadow: 0 7px 18px rgba(32, 36, 43, 0.16);
+  }
+
+  .gvk-btn-secondary-sweep {
+    position: relative;
+    overflow: hidden;
+    isolation: isolate;
+  }
+
+  .gvk-btn-secondary-sweep::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background-color: #ffffff;
+    transform: scaleX(0);
+    transform-origin: left center;
+    transition: transform 580ms cubic-bezier(0.4, 0, 0.2, 1);
+    z-index: 0;
+    pointer-events: none;
+  }
+
+  .gvk-btn-secondary-sweep > * {
+    position: relative;
+    z-index: 1;
+    transition: color 480ms cubic-bezier(0.4, 0, 0.2, 1) !important;
+  }
+
+  .gvk-btn-secondary-sweep:hover::before,
+  .gvk-btn-secondary-sweep:focus-visible::before {
+    transform: scaleX(1);
+  }
+
+  .gvk-btn-secondary-sweep:hover > *,
+  .gvk-btn-secondary-sweep:focus-visible > * {
+    color: #20242b !important;
+  }
+
+  #root .gvk-hover-lift,
+  :where(.home-page, .resorts-page, .experiences-page, .facilities-page, .pricing-page, .contact-page, .faqs-policies-page) :is(
+    [data-node-id="538:405"] > div,
+    [data-node-id="538:815"] > div,
+    [data-node-id="538:1114"] > div,
+    [data-node-id="538:1171"] #pricing > div,
+    [data-node-id="538:1133"] > div,
+    [data-node-id="538:2952"] > div,
+    [data-node-id="538:2977"] .grid > div,
+    [data-node-id="538:3002"] > div,
+    [data-node-id="538:3016"] .grid > div,
+    [data-node-id="538:3650"],
+    [data-node-id="538:3655"],
+    [data-node-id="538:3660"],
+    [data-node-id^="category-"] .bg-white,
+    div[class*="bg-white"][class*="border"]:not(#day-outing):not(#celebrations):not(#overnight):not(#send-message):not(.contact-confirmation-modal):not(.gvk-button-52):not([data-node-id="538:3672"]):not([data-node-id="538:3684"])
+  ) {
+    transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 420ms cubic-bezier(0.22, 1, 0.36, 1),
+      border-color 260ms ease !important;
+  }
+
+  #root .gvk-hover-lift:hover,
+  :where(.home-page, .resorts-page, .experiences-page, .facilities-page, .pricing-page, .contact-page, .faqs-policies-page) :is(
+    [data-node-id="538:405"] > div,
+    [data-node-id="538:815"] > div,
+    [data-node-id="538:1114"] > div,
+    [data-node-id="538:1171"] #pricing > div,
+    [data-node-id="538:1133"] > div,
+    [data-node-id="538:2952"] > div,
+    [data-node-id="538:2977"] .grid > div,
+    [data-node-id="538:3002"] > div,
+    [data-node-id="538:3016"] .grid > div,
+    [data-node-id="538:3650"],
+    [data-node-id="538:3655"],
+    [data-node-id="538:3660"],
+    [data-node-id^="category-"] .bg-white,
+    div[class*="bg-white"][class*="border"]:not(#day-outing):not(#celebrations):not(#overnight):not(#send-message):not(.contact-confirmation-modal):not(.gvk-button-52):not([data-node-id="538:3672"]):not([data-node-id="538:3684"])
+  ):hover {
+    transform: translateY(-6px) !important;
+    box-shadow: 0 14px 30px rgba(32, 36, 43, 0.14);
+  }
+}
+
+/* Touch-friendly horizontal scroll helper for guest reviews */
+.gvk-reviews-strip {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(124, 81, 10, 0.35) transparent;
+  -webkit-overflow-scrolling: touch;
+}
+
+.gvk-reviews-strip::-webkit-scrollbar {
+  height: 6px;
+}
+
+.gvk-reviews-strip::-webkit-scrollbar-thumb {
+  background: rgba(124, 81, 10, 0.35);
+  border-radius: 999px;
+}
+
+/* ==========================================================================
+   Contact Page Confirmation Modal
+   ========================================================================== */
+.contact-confirmation-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 20000;
+  background: rgba(18, 21, 25, 0.72);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.contact-confirmation-modal {
+  position: relative;
+  width: 100%;
+  max-width: 460px;
+  background: #ffffff;
+  border: 1px solid #d9dde3;
+  border-radius: 8px;
+  padding: 40px 28px 32px;
+  text-align: center;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.24);
+}
+
+.contact-confirmation-close {
+  position: absolute;
+  top: 12px;
+  right: 14px;
+  width: 36px;
+  height: 36px;
+  border: none;
+  background: transparent;
+  font-size: 24px;
+  line-height: 1;
+  color: #4f5661;
+  cursor: pointer;
+}
+
+.contact-confirmation-check {
+  width: 52px;
+  height: 52px;
+  margin: 0 auto 14px;
+  border-radius: 999px;
+  background: #f5ebd7;
+  color: #7c510a;
+  font-size: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.contact-confirmation-eyebrow {
+  font-family: var(--font-body-semibold);
+  font-size: 12px;
+  letter-spacing: 0.14em;
+  color: #7c510a;
+  margin: 0 0 6px;
+}
+
+.contact-confirmation-modal h2 {
+  font-family: var(--font-heading);
+  font-size: 28px;
+  color: #20242b;
+  margin: 0 0 10px;
+}
+
+.contact-confirmation-modal p#contact-confirmation-copy {
+  font-family: var(--font-body);
+  font-size: 15px;
+  color: #4f5661;
+  line-height: 1.6;
+  margin: 0;
+}
+
+/* ==========================================================================
+   ENHANCED 3D SECTION & CARD SCROLL REVEAL ANIMATIONS
+   ========================================================================== */
+.gvk-motion-pending {
+  opacity: 0;
+  filter: blur(10px);
+  transform: perspective(1100px) rotateX(22deg) translate3d(0, 96px, -110px) scale(0.88);
+  transform-origin: center top;
+  transform-style: preserve-3d;
+  backface-visibility: hidden;
+  transition: opacity 900ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 1050ms cubic-bezier(0.16, 1, 0.3, 1),
+    filter 900ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition-delay: var(--gvk-motion-delay, 0ms);
+  will-change: opacity, transform, filter;
+}
+
+.gvk-motion-pending.gvk-motion-visible {
+  opacity: 1;
+  filter: blur(0px);
+  transform: perspective(1100px) rotateX(0deg) translate3d(0, 0, 0) scale(1);
+}
+
+.gvk-footer.gvk-motion-pending {
+  transform-origin: center bottom;
+  transform: perspective(1100px) rotateX(12deg) translate3d(0, 0, -40px) scale(0.96);
+}
+
+.gvk-footer.gvk-motion-pending.gvk-motion-visible {
+  transform: perspective(1100px) rotateX(0deg) translate3d(0, 0, 0) scale(1);
+}
+
+.gvk-gallery-card-reveal,
+.gvk-card-reveal,
+.gvk-home-guest-card,
+.gvk-amenity-card,
+.gvk-experience-card,
+.gvk-pricing-card,
+.gvk-facility-card,
+.gvk-contact-card {
+  opacity: 0;
+  filter: blur(8px);
+  transform: perspective(950px) rotateX(20deg) rotateY(-4deg) translate3d(0, 76px, -85px) scale(0.88);
+  transform-origin: center top;
+  transform-style: preserve-3d;
+  backface-visibility: hidden;
+  transition: opacity 850ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 980ms cubic-bezier(0.16, 1, 0.3, 1),
+    filter 850ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition-delay: var(--gvk-motion-delay, 0ms);
+  will-change: opacity, transform, filter;
+}
+
+.gvk-gallery-card-reveal.gvk-motion-visible,
+.gvk-card-reveal.gvk-motion-visible,
+.gvk-home-guest-card.gvk-motion-visible,
+.gvk-amenity-card.gvk-motion-visible,
+.gvk-experience-card.gvk-motion-visible,
+.gvk-pricing-card.gvk-motion-visible,
+.gvk-facility-card.gvk-motion-visible,
+.gvk-contact-card.gvk-motion-visible {
+  opacity: 1;
+  filter: blur(0px);
+  transform: perspective(950px) rotateX(0deg) rotateY(0deg) translate3d(0, 0, 0) scale(1);
+  transition-delay: 0ms;
+}
+
+.gvk-directional-motion-part {
+  opacity: 0;
+  filter: blur(8px);
+  transform-style: preserve-3d;
+  backface-visibility: hidden;
+  transition: opacity 900ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 1050ms cubic-bezier(0.16, 1, 0.3, 1),
+    filter 900ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition-delay: var(--gvk-direction-delay, 0ms);
+  will-change: opacity, transform, filter;
+}
+
+/* Vertical 3D reveal on mobile/tablet so directional motion never causes horizontal overflow */
+.gvk-directional-motion-part.gvk-direction-from-left,
+.gvk-directional-motion-part.gvk-direction-from-right {
+  transform: perspective(1000px) translate3d(0, 80px, -90px) rotateX(20deg) scale(0.88);
+}
+
+@media (min-width: 1024px) {
+  .gvk-directional-motion-part.gvk-direction-from-left {
+    transform: perspective(1100px) translate3d(-110px, 48px, -110px) rotateY(22deg) rotateX(10deg) scale(0.88);
+    transform-origin: left center;
+  }
+
+  .gvk-directional-motion-part.gvk-direction-from-right {
+    transform: perspective(1100px) translate3d(110px, 48px, -110px) rotateY(-22deg) rotateX(10deg) scale(0.88);
+    transform-origin: right center;
+  }
+}
+
+.gvk-directional-motion-part.gvk-motion-visible {
+  opacity: 1;
+  filter: blur(0px);
+  transform: perspective(1100px) translate3d(0, 0, 0) rotateY(0deg) rotateX(0deg) scale(1);
+  transition-delay: 0ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gvk-motion-pending,
+  .gvk-gallery-card-reveal,
+  .gvk-card-reveal,
+  .gvk-home-guest-card,
+  .gvk-amenity-card,
+  .gvk-experience-card,
+  .gvk-pricing-card,
+  .gvk-facility-card,
+  .gvk-contact-card,
+  .gvk-directional-motion-part {
+    opacity: 1 !important;
+    filter: none !important;
+    transform: none !important;
+    transition: none !important;
+  }
+}
+
+/* ==========================================================================
+   Hero Staggered 3D Reveal Animation
+   ========================================================================== */
+@keyframes gvk-hero-reveal-3d {
+  0% {
+    opacity: 0;
+    transform: perspective(1000px) translateY(28px) rotateX(6deg);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(1000px) translateY(0) rotateX(0deg);
+  }
+}
+
+.gvk-hero-anim-subtitle {
+  opacity: 0;
+  animation: gvk-hero-reveal-3d 0.85s cubic-bezier(0.16, 1, 0.3, 1) 0.35s both;
+  will-change: transform, opacity;
+}
+
+.gvk-hero-anim-title {
+  opacity: 0;
+  animation: gvk-hero-reveal-3d 0.9s cubic-bezier(0.16, 1, 0.3, 1) 0.52s both;
+  will-change: transform, opacity;
+}
+
+.gvk-hero-anim-desc {
+  opacity: 0;
+  animation: gvk-hero-reveal-3d 0.85s cubic-bezier(0.16, 1, 0.3, 1) 0.68s both;
+  will-change: transform, opacity;
+}
+
+.gvk-hero-anim-btn {
+  opacity: 0;
+  animation: gvk-hero-reveal-3d 0.85s cubic-bezier(0.16, 1, 0.3, 1) 0.84s both;
+  will-change: transform, opacity;
+}
+
+.gvk-hero-anim-pills {
+  opacity: 0;
+  animation: gvk-hero-reveal-3d 0.85s cubic-bezier(0.16, 1, 0.3, 1) 0.98s both;
+  will-change: transform, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gvk-hero-anim-subtitle,
+  .gvk-hero-anim-title,
+  .gvk-hero-anim-desc,
+  .gvk-hero-anim-btn,
+  .gvk-hero-anim-pills {
+    opacity: 1 !important;
+    transform: none !important;
+    animation: none !important;
+  }
+}

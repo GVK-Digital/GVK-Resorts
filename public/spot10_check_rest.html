@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"></head>
+<body style="background:#000; color:#fff; font-family:sans-serif; padding:20px;">
+  <h1>Comparing Remaining Images to Palm Tree Lawn</h1>
+  <div style="display:flex; flex-wrap:wrap; gap:15px;">
+    <div><h4>Spot 10 Target</h4><canvas id="crop" width="170" height="140" style="border:2px solid red;"></canvas></div>
+    <div><h4>e8d6d.png</h4><img src="/assets/e8d6d.png" style="width:240px; height:180px; object-fit:cover;"></div>
+    <div><h4>experience-couples.png</h4><img src="/assets/experience-couples.png" style="width:240px; height:180px; object-fit:cover;"></div>
+    <div><h4>facility-indoor-games.png</h4><img src="/assets/facility-indoor-games.png" style="width:240px; height:180px; object-fit:cover;"></div>
+    <div><h4>facility-music-setup.png</h4><img src="/assets/facility-music-setup.png" style="width:240px; height:180px; object-fit:cover;"></div>
+    <div><h4>facility-bbq-kitchen.png</h4><img src="/assets/facility-bbq-kitchen.png" style="width:240px; height:180px; object-fit:cover;"></div>
+    <div><h4>8def1.png</h4><img src="/assets/8def1.png" style="width:240px; height:180px; object-fit:cover;"></div>
+    <div><h4>3ae7c.png</h4><img src="/assets/3ae7c.png" style="width:240px; height:180px; object-fit:cover;"></div>
+    <div><h4>540bb.png</h4><img src="/assets/540bb.png" style="width:240px; height:180px; object-fit:cover;"></div>
+    <div><h4>a74da.png</h4><img src="/assets/a74da.png" style="width:240px; height:180px; object-fit:cover;"></div>
+    <div><h4>22a1a.png</h4><img src="/assets/22a1a.png" style="width:240px; height:180px; object-fit:cover;"></div>
+  </div>
+  <script>
+    const img = new Image();
+    img.onload = () => {
+      document.getElementById("crop").getContext("2d").drawImage(img, 174, 500, 85, 70, 0, 0, 170, 140);
+    };
+    img.src = "/uploaded_ref.png";
+  </script>
+</body>
+</html>
