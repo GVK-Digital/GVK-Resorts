@@ -764,3 +764,10 @@ body:not(.gvk-admin-route) [data-gvk-button] * {
     animation: none !important;
   }
 }
+
+/* ==========================================================================
+   Razorpay Standard Checkout - Native 1:1 Sharp Rendering (No Bitmap Scaling)
+   ========================================================================== */
+.razorpay-container {
+  z-index: 2147483640 !important;
+}

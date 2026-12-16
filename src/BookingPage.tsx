@@ -5,7 +5,7 @@ import QRCode from "qrcode";
 import { validatePhoneNumber, validateEmail } from "./utils/validation";
 import { downloadBookingReceiptPdf } from "./utils/receiptPdf";
 import { notifyAdminDataUpdated } from "./admin/api";
-import { Compass, Calendar, User, Phone, Mail, Users, Receipt, CheckCircle2, Check, MessageCircle, Download, Home, Plus } from "lucide-react";
+import { Compass, Calendar, User, Phone, Mail, Users, Receipt, CheckCircle2, Check, MessageCircle, Download, Home, Plus, AlertCircle, RotateCcw, ArrowLeft, ShieldCheck } from "lucide-react";
 
 // Bank IFSC and Branch lookup directory
 const BANK_BRANCH_DATA: Record<string, { ifsc: string; branch: string; fullName: string; logoColor: string }> = {
@@ -480,7 +480,7 @@ export default function BookingPage() {
     setGuestInputStr(String(guestCount));
   }, [guestCount]);
   const [formError, setFormError] = useState("");
-  const [bookingStep, setBookingStep] = useState<1 | 2 | 3 | 4 | 5 | 6>(1); // 1 = Plan, 2 = Review, 3 = Payment Option, 4 = Select Payment Method, 5 = Payment Gateway, 6 = Confirmation
+  const [bookingStep, setBookingStep] = useState<1 | 2 | 3 | 4 | 5 | 6 | 7>(1); // 1 = Plan, 2 = Review, 3 = Payment Option, 4 = Select Payment Method, 5 = Payment Gateway, 6 = Confirmation, 7 = Payment Failed
 
   // Guarantee completely unrestricted, free vertical scrolling whenever booking steps change
   useEffect(() => {
@@ -492,7 +492,7 @@ export default function BookingPage() {
 
   // Payment states for Step 3, Step 4 & Step 5
   const [paymentOption, setPaymentOption] = useState<"full" | "advance">("full");
-  const [paymentMethod, setPaymentMethod] = useState<"upi" | "card" | "netbanking">("upi");
+  const [paymentMethod, setPaymentMethod] = useState<"upi" | "card" | "netbanking" | "razorpay">("upi");
   
   // Card Payment States
   const [cardNumber, setCardNumber] = useState("");
@@ -543,11 +543,20 @@ export default function BookingPage() {
   // Live Payment Gateway Integration States
   const [activeOrderId, setActiveOrderId] = useState<string>("");
   const activeOrderKeyRef = useRef<string>("");
+  const razorpayOrderKeyRef = useRef<string>("");
   const inFlightOrderRef = useRef<{ key: string; promise: Promise<string | null> } | null>(null);
   const [isOrderCreating, setIsOrderCreating] = useState(false);
   const [isCompletingBooking, setIsCompletingBooking] = useState(false);
   const isCompletingBookingRef = useRef(false);
   const [isRazorpayLoading, setIsRazorpayLoading] = useState(false);
+  const [razorpayNotice, setRazorpayNotice] = useState("");
+  const [paymentFailureInfo, setPaymentFailureInfo] = useState<{
+    reason: string;
+    code: string;
+    paymentId?: string;
+    orderId?: string;
+    amount: number;
+  } | null>(null);
   const [gatewayConfig, setGatewayConfig] = useState<{
     keyId: string;
     merchantName: string;
@@ -572,6 +581,157 @@ export default function BookingPage() {
         }
       })
       .catch((err) => console.warn("Notice: Payment config load:", err));
+  }, []);
+
+  // Hydrate booking state when Razorpay redirects back to /booking?payment_status=...
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const paymentStatusParam = params.get("payment_status");
+    if (!paymentStatusParam) return;
+
+    const orderIdParam = params.get("orderId") || "";
+    const bookingRefParam = params.get("bookingRef") || "";
+    const paymentIdParam = params.get("paymentId") || "";
+    const codeParam = params.get("code") || "PAYMENT_FAILED";
+    const reasonParam =
+      params.get("reason") ||
+      "Your Razorpay payment could not be completed. Please try again.";
+
+    // Clean URL query params cleanly while keeping /booking path
+    window.history.replaceState({}, "", "/booking");
+
+    const restoreFromDetails = (details: any) => {
+      if (!details || typeof details !== "object") return;
+      if (details.experienceId && experiencesData[details.experienceId]) {
+        setSelectedExpKey(details.experienceId);
+      }
+      if (details.date) setSelectedDate(String(details.date));
+      if (details.daysCount) setDaysCount(Math.max(1, Number(details.daysCount) || 1));
+      if (details.guestCount) setGuestCount(Math.max(1, Number(details.guestCount) || 10));
+      if (details.fullName || details.guestName) {
+        setFullName(String(details.fullName || details.guestName));
+      }
+      if (details.phone) setPhone(String(details.phone));
+      if (details.email) setEmail(String(details.email));
+      if (details.paymentOption === "advance" || details.paymentOption === "full") {
+        setPaymentOption(details.paymentOption);
+      }
+    };
+
+    try {
+      const savedDraftRaw = sessionStorage.getItem("gvk_pending_booking");
+      if (savedDraftRaw) {
+        restoreFromDetails(JSON.parse(savedDraftRaw));
+      }
+    } catch {
+      // Ignore sessionStorage read errors
+    }
+
+    if (paymentStatusParam === "confirmed") {
+      setIsCompletingBooking(true);
+      setPaymentMethod("razorpay");
+
+      const finishConfirmed = (bookingDoc: any) => {
+        if (bookingDoc) {
+          restoreFromDetails({
+            ...bookingDoc,
+            experienceId: bookingDoc.experienceId || bookingDoc.bookingDetails?.experienceId,
+            guestName: bookingDoc.guestName,
+            date: bookingDoc.date,
+            daysCount: bookingDoc.daysCount,
+            guestCount: bookingDoc.guestCount,
+            paymentOption: bookingDoc.paymentOption,
+          });
+          setConfirmedBookingData(bookingDoc);
+        }
+        const finalRef = bookingDoc?.bookingRef || bookingRefParam;
+        const finalTxn = bookingDoc?.transactionId || paymentIdParam;
+        if (finalRef) {
+          setConfirmedBookingRef(finalRef);
+          void fetch("/api/payment/notify", {
+            method: "POST",
+            keepalive: true,
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ bookingRef: finalRef }),
+          }).catch(() => {});
+        }
+        if (finalTxn) setConfirmedTxnId(finalTxn);
+
+        const waMsg = [
+          "*GVK RESORTS - BOOKING CONFIRMATION*",
+          `Booking Ref: ${finalRef || "Confirmed"}`,
+          `Transaction ID: ${finalTxn || "Razorpay"}`,
+          `Guest Name: ${bookingDoc?.guestName || "Guest"}`,
+          `Experience: ${bookingDoc?.experienceTitle || "GVK Resort Stay"}`,
+          `Dates: ${bookingDoc?.formattedDate || bookingDoc?.date || ""}`,
+          `Guests: ${bookingDoc?.guestCount || 1}`,
+          `Amount Paid: Rs. ${Number(bookingDoc?.amountPaid || 0).toLocaleString("en-IN")}`,
+        ].join("\n");
+        setBookingWhatsAppUrl(
+          `https://api.whatsapp.com/send?phone=916302848001&text=${encodeURIComponent(waMsg)}`
+        );
+
+        notifyAdminDataUpdated("website-booking");
+        setAvailabilityRefreshKey((k) => k + 1);
+        try {
+          sessionStorage.removeItem("gvk_pending_booking");
+        } catch {
+          // Ignore storage error
+        }
+        setIsCompletingBooking(false);
+        setBookingStep(6);
+      };
+
+      if (orderIdParam) {
+        fetch(
+          `/api/payment/booking-status?orderId=${encodeURIComponent(orderIdParam)}&bookingRef=${encodeURIComponent(bookingRefParam)}`
+        )
+          .then((r) => r.json())
+          .then((data) => {
+            if (data?.booking) {
+              finishConfirmed(data.booking);
+            } else {
+              finishConfirmed(null);
+            }
+          })
+          .catch(() => finishConfirmed(null));
+      } else {
+        finishConfirmed(null);
+      }
+      return;
+    }
+
+    if (paymentStatusParam === "failed") {
+      activeOrderKeyRef.current = "";
+      setActiveOrderId("");
+      setIsRazorpayLoading(false);
+
+      const showFailed = (orderDoc?: any) => {
+        if (orderDoc?.bookingDetails) {
+          restoreFromDetails({
+            ...orderDoc.bookingDetails,
+            paymentOption: orderDoc.paymentOption || orderDoc.bookingDetails.paymentOption,
+          });
+        }
+        setPaymentFailureInfo({
+          reason: reasonParam,
+          code: codeParam,
+          paymentId: paymentIdParam || undefined,
+          orderId: orderIdParam || undefined,
+          amount: Number(orderDoc?.amount) || 0,
+        });
+        setBookingStep(7);
+      };
+
+      if (orderIdParam) {
+        fetch(`/api/payment/booking-status?orderId=${encodeURIComponent(orderIdParam)}`)
+          .then((r) => r.json())
+          .then((data) => showFailed(data?.order))
+          .catch(() => showFailed(undefined));
+      } else {
+        showFailed(undefined);
+      }
+    }
   }, []);
 
   // UPI Countdown Timer
@@ -653,8 +813,12 @@ export default function BookingPage() {
         }
         if (data.ok && data.orderId) {
           activeOrderKeyRef.current = orderKey;
+          if (data.key) razorpayOrderKeyRef.current = data.key;
           setActiveOrderId(data.orderId);
           return data.orderId;
+        }
+        if (!silent && data?.error) {
+          setRazorpayNotice(data.error);
         }
       } catch (err) {
         console.error("Order creation network error:", err);
@@ -790,12 +954,26 @@ Thank you for choosing GVK Resorts! We look forward to hosting you.`;
       });
 
       const data = await res.json();
-      if (res.status === 409 || data.code === "DATE_UNAVAILABLE" || !res.ok) {
+      if (res.status === 409 || data.code === "DATE_UNAVAILABLE") {
         setLiveDateAvailable(false);
         setUnavailableDatesList([{ date: data.conflictDate || selectedDate, reason: "Already Booked / Unavailable" }]);
         setFormError(data.error || "The resort is not available on your selected date. Please choose another date.");
         setIsUpiWaitingModalOpen(false);
         setBookingStep(1);
+        window.scrollTo({ top: 0, behavior: "smooth" });
+        return;
+      }
+
+      if (!res.ok || data.ok === false) {
+        setIsUpiWaitingModalOpen(false);
+        setPaymentFailureInfo({
+          reason: data.error || "Payment verification could not be completed. Please try again.",
+          code: data.code || "PAYMENT_VERIFICATION_FAILED",
+          paymentId: generatedPaymentId,
+          orderId: orderIdToVerify,
+          amount: calculatedPayable,
+        });
+        setBookingStep(7);
         window.scrollTo({ top: 0, behavior: "smooth" });
         return;
       }
@@ -809,6 +987,7 @@ Thank you for choosing GVK Resorts! We look forward to hosting you.`;
       setBookingWhatsAppUrl(waUrl);
       setAvailabilityRefreshKey((k) => k + 1);
       setIsUpiWaitingModalOpen(false);
+      setPaymentFailureInfo(null);
       setBookingStep(6);
       window.scrollTo({ top: 0, behavior: "smooth" });
 
@@ -823,9 +1002,15 @@ Thank you for choosing GVK Resorts! We look forward to hosting you.`;
       notifyAdminDataUpdated("website-booking");
     } catch (err) {
       console.warn("Backend verification error:", err);
-      setFormError("Unable to verify booking with server right now. Please try again.");
       setIsUpiWaitingModalOpen(false);
-      setBookingStep(1);
+      setPaymentFailureInfo({
+        reason: "Unable to confirm payment with the server right now. Please try again.",
+        code: "VERIFICATION_NETWORK_ERROR",
+        paymentId: generatedPaymentId,
+        orderId: orderIdToVerify,
+        amount: calculatedPayable,
+      });
+      setBookingStep(7);
       window.scrollTo({ top: 0, behavior: "smooth" });
     } finally {
       isCompletingBookingRef.current = false;
@@ -833,42 +1018,129 @@ Thank you for choosing GVK Resorts! We look forward to hosting you.`;
     }
   };
 
-  // Launch Official Razorpay Standard Checkout Popup Modal
-  const handleOpenRazorpayCheckout = async () => {
-    setIsRazorpayLoading(true);
-    const scriptLoaded = await new Promise<boolean>((resolve) => {
+  const loadRazorpayScript = () =>
+    new Promise<boolean>((resolve) => {
       if ((window as any).Razorpay) return resolve(true);
+      const existing = document.querySelector<HTMLScriptElement>('script[src="https://checkout.razorpay.com/v1/checkout.js"]');
+      if (existing) {
+        existing.addEventListener("load", () => resolve(true), { once: true });
+        existing.addEventListener("error", () => resolve(false), { once: true });
+        return;
+      }
       const s = document.createElement("script");
       s.src = "https://checkout.razorpay.com/v1/checkout.js";
+      s.async = true;
       s.onload = () => resolve(true);
       s.onerror = () => resolve(false);
       document.body.appendChild(s);
     });
 
+  // Launch Official Razorpay Standard Checkout (Redirect Mode + Razorpay Blue Theme)
+  const handleOpenRazorpayCheckout = async () => {
+    setRazorpayNotice("");
+    setPaymentFailureInfo(null);
+    setIsRazorpayLoading(true);
+
+    try {
+      sessionStorage.setItem(
+        "gvk_pending_booking",
+        JSON.stringify({
+          experienceId: selectedExpKey,
+          date: selectedDate,
+          daysCount,
+          guestCount,
+          fullName,
+          phone,
+          email,
+          paymentOption,
+        })
+      );
+    } catch {
+      // Ignore sessionStorage errors
+    }
+
+    const expectedKey = `${selectedDate}|${daysCount}|${payableAmount}`;
+    const [scriptLoaded, ordId] = await Promise.all([
+      loadRazorpayScript(),
+      activeOrderId && activeOrderKeyRef.current === expectedKey
+        ? Promise.resolve(activeOrderId)
+        : createOrderBackend(paymentOption, false),
+    ]);
+
     if (!scriptLoaded) {
-      alert("Payment gateway script could not be loaded. Please ensure you have internet access or use the in-app UPI / Card / Net Banking options.");
+      setIsRazorpayLoading(false);
+      setPaymentFailureInfo({
+        reason: "Razorpay checkout could not load. Please check your internet connection and try again.",
+        code: "GATEWAY_SCRIPT_ERROR",
+        amount: payableAmount,
+      });
+      setBookingStep(7);
+      return;
+    }
+
+    if (!ordId) {
       setIsRazorpayLoading(false);
       return;
     }
 
-    let ordId = activeOrderId;
-    if (!ordId) {
-      ordId = (await createOrderBackend()) || "";
-      if (!ordId) {
-        setIsRazorpayLoading(false);
-        return;
-      }
-    }
+    const key = razorpayOrderKeyRef.current || gatewayConfig?.keyId || "rzp_test_GVKResorts2026";
+    const callbackUrl = `${window.location.origin}/api/payment/razorpay-callback?fallbackOrderId=${encodeURIComponent(ordId)}`;
+    let outcomeHandled = false;
+    let rzpInstance: any = null;
 
-    const key = gatewayConfig?.keyId || "rzp_test_GVKResorts2026";
+    const triggerFailedScreen = (errPayload: any) => {
+      if (outcomeHandled) return;
+      outcomeHandled = true;
+      try {
+        rzpInstance?.close?.();
+      } catch {
+        // Ignore close error
+      }
+      activeOrderKeyRef.current = "";
+      setActiveOrderId("");
+      setIsRazorpayLoading(false);
+
+      const failCode = String(errPayload?.code || "PAYMENT_FAILED");
+      const failReason = String(
+        errPayload?.description ||
+          errPayload?.reason ||
+          "Your payment could not be processed by Razorpay. Please try again."
+      );
+      const failPaymentId = String(errPayload?.metadata?.payment_id || "");
+      const failOrderId = String(errPayload?.metadata?.order_id || ordId || "");
+
+      void fetch("/api/payment/failed", {
+        method: "POST",
+        keepalive: true,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          orderId: failOrderId,
+          paymentId: failPaymentId,
+          code: failCode,
+          reason: failReason,
+        }),
+      }).catch(() => {});
+
+      setPaymentFailureInfo({
+        reason: failReason,
+        code: failCode,
+        paymentId: failPaymentId || undefined,
+        orderId: failOrderId || undefined,
+        amount: payableAmount,
+      });
+      setBookingStep(7);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    };
+
     const razorpayOptions = {
       key,
       amount: payableAmount * 100,
       currency: "INR",
       name: gatewayConfig?.merchantName || "GVK Resorts Private Limited",
-      description: `${currentExperience.displayTitle} Reservation`,
-      image: "https://images.unsplash.com/photo-1566073771259-6a8506099945?w=128&q=80",
+      description: `${currentExperience.displayTitle} (${daysCount} ${daysCount === 1 ? "Day" : "Days"})`,
       order_id: ordId && ordId.startsWith("order_") && !ordId.includes("mock") ? ordId : undefined,
+      redirect: true,
+      callback_url: callbackUrl,
       prefill: {
         name: fullName || "Guest",
         email: email || "",
@@ -877,38 +1149,35 @@ Thank you for choosing GVK Resorts! We look forward to hosting you.`;
       notes: {
         experience: currentExperience.displayTitle,
         guests: String(guestCount),
-        date: selectedDate
+        date: selectedDate,
+        paymentOption,
       },
       theme: {
-        color: "#1e252b"
-      },
-      handler: async function (response: any) {
-        setIsRazorpayLoading(false);
-        await completeBooking({
-          customTxnPrefix: "RZP",
-          paymentId: response.razorpay_payment_id,
-          orderId: response.razorpay_order_id || ordId,
-          signature: response.razorpay_signature,
-          customMethod: "razorpay"
-        });
+        color: "#3395FF",
+        backdrop_color: "rgba(7, 38, 84, 0.78)"
       },
       modal: {
+        confirm_close: true,
         ondismiss: function () {
           setIsRazorpayLoading(false);
+          if (!outcomeHandled) {
+            setRazorpayNotice("Your payment checkout was closed before completion. Click Pay below whenever you're ready.");
+          }
         }
       }
     };
 
     try {
-      const rzpInstance = new (window as any).Razorpay(razorpayOptions);
+      rzpInstance = new (window as any).Razorpay(razorpayOptions);
       rzpInstance.on("payment.failed", function (resp: any) {
-        setIsRazorpayLoading(false);
-        alert(`Payment declined: ${resp.error?.description || "Gateway transaction failed."}`);
+        triggerFailedScreen(resp?.error || {});
       });
       rzpInstance.open();
     } catch (err: any) {
-      setIsRazorpayLoading(false);
-      alert(`Razorpay could not be opened: ${err?.message || "Please use in-app payment options"}`);
+      triggerFailedScreen({
+        code: "GATEWAY_INIT_ERROR",
+        description: err?.message || "Could not launch Razorpay checkout. Please try again.",
+      });
     }
   };
 
@@ -1542,12 +1811,15 @@ Thank you for choosing GVK Resorts! We look forward to hosting you.`;
   const payableAmount = paymentOption === "full" ? finalTotal : advanceAmount;
   const remainingAmount = Math.max(0, finalTotal - payableAmount);
 
-  // Pre-create payment order in background as soon as the user reaches Step 4
+  // Pre-load Razorpay checkout script and pre-create backend order as soon as user reaches Step 3 or Step 4
   useEffect(() => {
-    if (bookingStep === 4 && selectedDate) {
+    if ((bookingStep === 3 || bookingStep === 4) && selectedDate) {
+      if (gatewayConfig?.isConfigured !== false) {
+        void loadRazorpayScript();
+      }
       void createOrderBackend(paymentOption, true);
     }
-  }, [bookingStep, selectedDate, daysCount, paymentOption, finalTotal, advanceAmount]);
+  }, [bookingStep, selectedDate, daysCount, paymentOption, finalTotal, advanceAmount, gatewayConfig?.isConfigured]);
 
   // Generate real, 100% compliant scannable UPI QR code (NPCI standard)
   useEffect(() => {
@@ -2598,29 +2870,67 @@ Thank you for choosing GVK Resorts! We look forward to hosting you.`;
                       );
                     })}
                   </div>
+                  {razorpayNotice && (
+                    <div
+                      role="status"
+                      className="mt-[18px] p-[14px] sm:p-[16px] bg-[#faf5eb] border border-[#d6c2a1] border-l-4 border-l-[#7c510a] rounded-[6px] flex items-start gap-[12px] shadow-2xs"
+                    >
+                      <div className="w-[28px] h-[28px] rounded-full bg-[#7c510a] text-white flex items-center justify-center shrink-0 mt-[1px]">
+                        <AlertCircle className="size-4" strokeWidth={2.2} />
+                      </div>
+                      <div className="min-w-0 font-sans">
+                        <p className="text-[13.5px] font-semibold text-[#20242b] m-0 leading-[1.35]">
+                          Checkout Closed — No Amount Charged
+                        </p>
+                        <p className="text-[13.5px] font-medium text-[#2c313a] m-0 mt-[3px] leading-[1.5]">
+                          {razorpayNotice}
+                        </p>
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {/* ACTION BUTTONS */}
                 <div className="pt-[24px] mt-[28px] border-t border-[#f0ede6] flex flex-col sm:flex-row items-center gap-[12px] flex-wrap">
                   <button
                     type="button"
+                    disabled={isRazorpayLoading || isCompletingBooking}
                     onClick={() => {
+                      setRazorpayNotice("");
                       setBookingStep(2);
                       window.scrollTo({ top: 0, behavior: "smooth" });
                     }}
-                    className="w-full sm:w-auto px-[24px] py-[13px] bg-white border border-[#1e252b] text-[#1e252b] font-['Lora:Medium'] font-medium text-[14px] uppercase tracking-wide rounded-[3px] hover:bg-[#fbf9f5] transition-colors cursor-pointer text-center"
+                    className="w-full sm:w-auto px-[24px] py-[13px] bg-white border border-[#1e252b] text-[#1e252b] font-['Lora:Medium'] font-medium text-[14px] uppercase tracking-wide rounded-[3px] hover:bg-[#fbf9f5] disabled:opacity-60 transition-colors cursor-pointer text-center"
                   >
                     ← BACK TO REVIEW
                   </button>
                   <button
                     type="button"
+                    disabled={isRazorpayLoading || isOrderCreating || isCompletingBooking}
                     onClick={() => {
-                      setBookingStep(4);
-                      window.scrollTo({ top: 0, behavior: "smooth" });
+                      setRazorpayNotice("");
+                      if (gatewayConfig?.isConfigured !== false) {
+                        void handleOpenRazorpayCheckout();
+                      } else {
+                        setBookingStep(4);
+                        window.scrollTo({ top: 0, behavior: "smooth" });
+                      }
                     }}
-                    className="w-full sm:w-auto px-[32px] py-[13px] bg-[#20242b] hover:bg-[#7c510a] text-white font-['Lora:Medium'] font-medium text-[14px] uppercase tracking-wide rounded-[3px] transition-all duration-300 shadow-sm hover:shadow-md cursor-pointer text-center flex items-center justify-center gap-[8px]"
+                    className="w-full sm:w-auto px-[32px] py-[13px] bg-[#20242b] hover:bg-[#7c510a] disabled:opacity-60 text-white font-['Lora:Medium'] font-medium text-[14px] uppercase tracking-wide rounded-[3px] transition-all duration-300 shadow-sm hover:shadow-md cursor-pointer text-center flex items-center justify-center gap-[8px]"
                   >
-                    <span>PAY ₹{payableAmount.toLocaleString("en-IN")} →</span>
+                    {isRazorpayLoading || isOrderCreating ? (
+                      <>
+                        <span className="animate-spin">⏳</span>
+                        <span>OPENING RAZORPAY...</span>
+                      </>
+                    ) : isCompletingBooking ? (
+                      <>
+                        <span className="animate-spin">⏳</span>
+                        <span>CONFIRMING BOOKING...</span>
+                      </>
+                    ) : (
+                      <span>PAY ₹{payableAmount.toLocaleString("en-IN")} →</span>
+                    )}
                   </button>
                 </div>
               </div>
@@ -4636,6 +4946,8 @@ Thank you for choosing GVK Resorts! We look forward to hosting you.`;
                 <button
                   type="button"
                   onClick={() => {
+                    setPaymentFailureInfo(null);
+                    setRazorpayNotice("");
                     setBookingStep(1);
                     setCardNumber("");
                     setCardExpiry("");
@@ -4660,6 +4972,146 @@ Thank you for choosing GVK Resorts! We look forward to hosting you.`;
                   className="text-[11.5px] font-['Lora:Medium'] text-[#7c510a] hover:underline no-underline"
                 >
                   Need help? +91 63028 48001
+                </a>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* PAYMENT VERIFYING TRANSITION OVERLAY */}
+      {isCompletingBooking && bookingStep !== 6 && bookingStep !== 7 && (
+        <div
+          className="fixed inset-0 z-[20001] bg-[#121519]/70 backdrop-blur-xs flex items-center justify-center p-4"
+          role="status"
+          aria-live="polite"
+        >
+          <div className="bg-white border border-[#e5dfd2] rounded-[8px] max-w-[380px] w-full px-6 py-7 text-center shadow-2xl">
+            <div className="w-[48px] h-[48px] rounded-full bg-[#faf7f0] border border-[#e2dacb] text-[#7c510a] flex items-center justify-center mx-auto mb-3 animate-pulse">
+              <ShieldCheck className="size-6" />
+            </div>
+            <h3 className="font-['Playfair_Display:Medium'] text-[22px] text-[#20242b] m-0 mb-1.5">
+              Confirming Your Booking
+            </h3>
+            <p className="font-['Lora:Regular'] text-[13.5px] text-[#5c6470] m-0">
+              Verifying your payment and locking your dates...
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* PAYMENT FAILED / TRY AGAIN MODAL (Step 7) */}
+      {bookingStep === 7 && (
+        <div
+          className="fixed inset-0 z-[20000] bg-[#121519]/75 backdrop-blur-xs flex items-start justify-center p-3 sm:p-6 overflow-y-auto"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="booking-failed-title"
+        >
+          <div className="bg-white border border-[#f2d7d7] rounded-[8px] max-w-[560px] w-full overflow-hidden shadow-2xl animate-in fade-in zoom-in-95 duration-200 my-auto">
+            {/* Header Strip */}
+            <div className="bg-[#fdf6f6] border-b border-[#f3e1e1] px-5 sm:px-8 pt-6 pb-5 text-center">
+              <div className="w-[54px] h-[54px] rounded-full bg-[#b91c1c]/10 text-[#b91c1c] border border-[#b91c1c]/25 flex items-center justify-center mx-auto mb-3">
+                <AlertCircle className="size-7" strokeWidth={2} />
+              </div>
+
+              <p className="font-['Lora:SemiBold'] font-semibold text-[11px] uppercase tracking-[0.16em] text-[#b91c1c] m-0 mb-1.5">
+                Payment Failed
+              </p>
+
+              <h2
+                id="booking-failed-title"
+                className="font-['Playfair_Display:Medium'] text-[24px] sm:text-[28px] leading-[1.2] text-[#20242b] m-0 mb-2"
+              >
+                Booking Could Not Be Completed
+              </h2>
+
+              <p className="font-['Lora:Regular'] text-[13.5px] sm:text-[14px] text-[#5c6470] m-0 leading-[1.55] max-w-[46ch] mx-auto">
+                {paymentFailureInfo?.reason ||
+                  "We could not complete your Razorpay payment. No reservation was confirmed."}
+              </p>
+            </div>
+
+            {/* Body */}
+            <div className="px-5 sm:px-8 py-5 space-y-4">
+              <div className="bg-[#faf9f5] border border-[#e8e2d5] rounded-[6px] divide-y divide-[#ede8dc] text-[13px] font-['Lora:Regular'] text-[#5c6470]">
+                <div className="flex items-start justify-between gap-4 px-4 py-2.5">
+                  <span className="shrink-0">Experience</span>
+                  <span className="font-semibold text-[#20242b] text-right">
+                    {currentExperience.displayTitle} ({daysCount} {daysCount === 1 ? "Day" : "Days"})
+                  </span>
+                </div>
+                <div className="flex items-start justify-between gap-4 px-4 py-2.5">
+                  <span className="shrink-0">Selected Dates</span>
+                  <span className="font-semibold text-[#20242b] text-right">
+                    {formattedDateRange || formattedDate || selectedDate}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-4 px-4 py-2.5">
+                  <span className="shrink-0">Attempted Amount</span>
+                  <span className="font-bold text-[#20242b] text-[15px] tabular-nums">
+                    ₹{(paymentFailureInfo?.amount || payableAmount).toLocaleString("en-IN")}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-4 px-4 py-2.5">
+                  <span className="shrink-0">Booking Status</span>
+                  <span className="inline-flex items-center gap-1.5 text-[#b91c1c] font-semibold text-[12.5px] bg-[#b91c1c]/10 px-2.5 py-0.5 rounded-full">
+                    <span>Not Confirmed</span>
+                  </span>
+                </div>
+                {(paymentFailureInfo?.code || paymentFailureInfo?.orderId || paymentFailureInfo?.paymentId) && (
+                  <div className="flex items-start justify-between gap-4 px-4 py-2.5">
+                    <span className="shrink-0">Gateway Reference</span>
+                    <span className="font-mono text-[11.5px] text-[#4f5661] text-right break-all">
+                      {[paymentFailureInfo?.code, paymentFailureInfo?.paymentId || paymentFailureInfo?.orderId]
+                        .filter(Boolean)
+                        .join(" • ")}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              <div className="bg-[#fef3c7] border border-[#f59e0b]/50 border-l-4 border-l-[#b45309] rounded-[6px] px-4 py-3 text-[13px] sm:text-[13.5px] font-sans font-medium text-[#451a03] leading-[1.55]">
+                No booking has been reserved or charged. If any amount was debited from your bank/UPI account, it will be automatically refunded within 5–7 business days.
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                <button
+                  type="button"
+                  disabled={isRazorpayLoading || isOrderCreating}
+                  onClick={() => {
+                    void handleOpenRazorpayCheckout();
+                  }}
+                  className="h-[44px] px-4 bg-[#20242b] hover:bg-[#7c510a] disabled:opacity-60 text-white font-['Lora:SemiBold'] font-semibold text-[12.5px] uppercase tracking-[0.06em] rounded-[4px] transition-colors cursor-pointer inline-flex items-center justify-center gap-2 whitespace-nowrap shadow-xs"
+                >
+                  <RotateCcw className={`size-4 shrink-0 ${isRazorpayLoading ? "animate-spin" : ""}`} />
+                  <span>{isRazorpayLoading ? "Opening Razorpay..." : "Try Payment Again"}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={isRazorpayLoading}
+                  onClick={() => {
+                    setPaymentFailureInfo(null);
+                    setRazorpayNotice("");
+                    setBookingStep(3);
+                    window.scrollTo({ top: 0, behavior: "smooth" });
+                  }}
+                  className="h-[44px] px-4 border border-[#20242b] text-[#20242b] hover:bg-[#faf7f0] font-['Lora:Medium'] font-medium text-[12.5px] uppercase tracking-[0.06em] rounded-[4px] transition-colors cursor-pointer inline-flex items-center justify-center gap-2 whitespace-nowrap"
+                >
+                  <ArrowLeft className="size-4 shrink-0" />
+                  <span>Change Payment Option</span>
+                </button>
+              </div>
+
+              <div className="pt-3 border-t border-[#ede8dc] flex flex-col sm:flex-row items-center justify-between gap-1.5 text-center sm:text-left">
+                <span className="text-[11.5px] font-['Lora:Regular'] text-[#737373]">
+                  Need assistance? Call or WhatsApp our resort desk
+                </span>
+                <a
+                  href="tel:+916302848001"
+                  className="text-[11.5px] font-['Lora:Medium'] text-[#7c510a] hover:underline no-underline"
+                >
+                  +91 63028 48001
                 </a>
               </div>
             </div>

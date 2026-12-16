@@ -25,11 +25,33 @@ import {
   writeActivityLog,
 } from './domainService.mjs';
 
-// Helper to parse JSON body from incoming HTTP request
+// Helper to parse JSON or form-urlencoded body from incoming HTTP request
+function parseFormUrlEncoded(raw) {
+  const params = new URLSearchParams(raw);
+  const parsed = {};
+  for (const [key, value] of params.entries()) {
+    parsed[key] = value;
+  }
+  return parsed;
+}
+
 function parseBody(req) {
   return new Promise((resolve, reject) => {
+    const contentType = String(req.headers['content-type'] || '').toLowerCase();
     if (req.body && typeof req.body === 'object') {
       return resolve(req.body);
+    }
+    if (typeof req.body === 'string') {
+      if (!req.body) return resolve({});
+      if (contentType.includes('application/x-www-form-urlencoded')) {
+        return resolve(parseFormUrlEncoded(req.body));
+      }
+      try {
+        return resolve(JSON.parse(req.body));
+      } catch {
+        if (req.body.includes('=')) return resolve(parseFormUrlEncoded(req.body));
+        return reject(new Error('Invalid request body'));
+      }
     }
     let body = '';
     req.on('data', (chunk) => {
@@ -41,9 +63,15 @@ function parseBody(req) {
     });
     req.on('end', () => {
       if (!body) return resolve({});
+      if (contentType.includes('application/x-www-form-urlencoded')) {
+        return resolve(parseFormUrlEncoded(body));
+      }
       try {
         resolve(JSON.parse(body));
       } catch {
+        if (body.includes('=')) {
+          return resolve(parseFormUrlEncoded(body));
+        }
         reject(new Error('Invalid JSON'));
       }
     });
@@ -56,6 +84,13 @@ function sendJson(res, statusCode, data) {
   res.setHeader('Content-Type', 'application/json');
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
   res.end(JSON.stringify(data));
+}
+
+function sendRedirect(res, statusCode, location) {
+  res.statusCode = statusCode;
+  res.setHeader('Location', location);
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.end();
 }
 
 // Helper: Send automated WhatsApp alert from backend directly to resort number (+91 6302848001)
@@ -94,6 +129,284 @@ async function sendWhatsAppAlert(message) {
 
   console.log(`[WhatsApp Backend] Alert ready for ${cleanPhone}:\n${message}`);
   return false;
+}
+
+// Shared helper to record a failed Razorpay attempt cleanly
+async function recordFailedPaymentAttempt({ orderId, paymentId, code, reason, ip }) {
+  const cleanOrderId = sanitizeText(orderId || '', 120);
+  const cleanPaymentId = sanitizeText(paymentId || '', 120);
+  const cleanReason = sanitizeText(reason || 'Payment failed', 240);
+  const cleanCode = sanitizeText(code || 'PAYMENT_FAILED', 80);
+  const nowIso = new Date().toISOString();
+
+  const tasks = [
+    writeActivityLog({
+      action: 'Website Payment Failed',
+      category: 'payment',
+      affectedRecord: cleanOrderId || cleanPaymentId || 'Online Checkout',
+      affectedId: cleanOrderId || cleanPaymentId || 'razorpay',
+      newValue: { orderId: cleanOrderId, paymentId: cleanPaymentId, code: cleanCode, reason: cleanReason },
+      adminUsername: 'website',
+      ip,
+    }).catch(() => {}),
+  ];
+  if (cleanOrderId) {
+    const ordersCol = getOrdersCollection();
+    tasks.push(
+      ordersCol
+        .updateOne(
+          { orderId: cleanOrderId },
+          {
+            $set: {
+              status: 'failed',
+              failureCode: cleanCode,
+              failureReason: cleanReason,
+              failedPaymentId: cleanPaymentId,
+              updatedAt: nowIso,
+            },
+          }
+        )
+        .catch(() => {})
+    );
+  }
+  await Promise.all(tasks);
+}
+
+// Shared helper to verify signature, acquire atomic date locks, and persist confirmed booking
+async function confirmBookingTransaction({
+  orderId,
+  paymentId,
+  signature,
+  paymentMethod = 'razorpay',
+  paymentOption = 'full',
+  deferEmail = false,
+  bookingDetails = {},
+  ip = '',
+  enforceSignature = false,
+}) {
+  const cleanOrderId = sanitizeText(orderId || '', 120);
+  const cleanPaymentId = sanitizeText(paymentId || `TXN-${Date.now()}`, 120);
+  const cleanSignature = sanitizeText(signature || '', 240);
+  const cleanMethod = sanitizeText(paymentMethod || 'standard', 40);
+  const normalizedOption = paymentOption === 'advance' ? 'advance' : 'full';
+
+  const bookingsCol = getBookingsCollection();
+  if (cleanOrderId) {
+    const existing = await bookingsCol.findOne({ orderId: cleanOrderId });
+    if (existing) {
+      return {
+        ok: true,
+        statusCode: 200,
+        bookingRef: existing.bookingRef,
+        transactionId: existing.transactionId || cleanPaymentId,
+        booking: existing,
+        alreadyConfirmed: true,
+      };
+    }
+  }
+
+  const keySecret = (process.env.RAZORPAY_KEY_SECRET || '').trim();
+  const shouldVerifySignature =
+    enforceSignature || ((cleanMethod === 'razorpay' || (cleanSignature && keySecret)) && keySecret);
+  if (shouldVerifySignature && keySecret) {
+    if (!cleanOrderId || !cleanPaymentId || !cleanSignature) {
+      return {
+        ok: false,
+        statusCode: 400,
+        code: 'PAYMENT_VERIFICATION_FAILED',
+        error: 'Missing Razorpay payment signature. Payment could not be verified.',
+      };
+    }
+    const expectedSig = crypto
+      .createHmac('sha256', keySecret)
+      .update(`${cleanOrderId}|${cleanPaymentId}`)
+      .digest('hex');
+    const sigBuf = Buffer.from(cleanSignature, 'utf8');
+    const expBuf = Buffer.from(expectedSig, 'utf8');
+    if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+      return {
+        ok: false,
+        statusCode: 400,
+        code: 'PAYMENT_VERIFICATION_FAILED',
+        error: 'Razorpay payment signature verification failed.',
+      };
+    }
+  }
+
+  const selectedDate = sanitizeText(bookingDetails.date || '', 16);
+  const daysCount = Math.max(1, Math.min(30, Number(bookingDetails.daysCount) || 1));
+
+  if (!isValidDateKey(selectedDate)) {
+    return {
+      ok: false,
+      statusCode: 400,
+      code: 'INVALID_BOOKING_DATE',
+      error: 'Valid booking date (YYYY-MM-DD) is required.',
+    };
+  }
+
+  const bookingRef = `GVK-${new Date().getFullYear()}-${Math.floor(10000 + Math.random() * 90000)}`;
+  const dateKeys = expandDateRange(selectedDate, daysCount);
+  const endDate = dateKeys[dateKeys.length - 1];
+
+  const lock = await acquireAtomicDateLocks({
+    dateKeys,
+    status: 'booked',
+    reason: 'Already Booked',
+    note: `Website booking ${bookingRef}`,
+    bookingRef,
+    updatedBy: 'website',
+  });
+
+  if (!lock.ok) {
+    return {
+      ok: false,
+      statusCode: 409,
+      code: 'DATE_UNAVAILABLE',
+      error: 'The resort is not available on your selected date. Please choose another date.',
+      conflictDate: lock.conflictDate || selectedDate,
+    };
+  }
+
+  const nowIso = new Date().toISOString();
+  const guestName = sanitizeText(bookingDetails.guestName || 'Guest', 120);
+  const email = sanitizeText(bookingDetails.email || '', 120).toLowerCase();
+  const phone = sanitizeText(bookingDetails.phone || '', 30);
+  const totalAmount = Number(bookingDetails.totalAmount) || 0;
+  const amountPaid = Number(bookingDetails.payableAmount ?? bookingDetails.totalAmount) || 0;
+  const remainingAmount =
+    bookingDetails.remainingAmount !== undefined
+      ? Number(bookingDetails.remainingAmount)
+      : Math.max(0, totalAmount - amountPaid);
+  const paymentStatus =
+    amountPaid <= 0
+      ? 'Unpaid'
+      : totalAmount > 0 && amountPaid >= totalAmount
+      ? 'Fully Paid'
+      : 'Advance Paid';
+
+  try {
+    const customer = await upsertCustomer({ fullName: guestName, phone, email });
+    const customerId = customer?.customerId || '';
+
+    const bookingDoc = {
+      bookingRef,
+      orderId: cleanOrderId,
+      transactionId: cleanPaymentId,
+      signature: cleanSignature,
+      paymentMethod: cleanMethod,
+      paymentOption: normalizedOption,
+      status: 'Confirmed',
+      bookingStatus: 'Confirmed',
+      paymentStatus,
+      amountPaid,
+      totalAmount,
+      remainingAmount,
+      guestName,
+      email,
+      phone,
+      customerId,
+      experienceId: sanitizeText(bookingDetails.experienceId || '', 60),
+      experienceTitle: sanitizeText(bookingDetails.experienceTitle || '', 120),
+      guestCount: Math.max(1, Number(bookingDetails.guestCount) || 1),
+      date: selectedDate,
+      endDate,
+      formattedDate:
+        sanitizeText(bookingDetails.formattedDate || '', 120) ||
+        (daysCount > 1
+          ? `${formatDateKeyReadable(selectedDate)} – ${formatDateKeyReadable(endDate)}`
+          : formatDateKeyReadable(selectedDate)),
+      daysCount,
+      duration: sanitizeText(bookingDetails.duration || '', 80),
+      source: 'website',
+      bookingDetails,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    const ordersCol = getOrdersCollection();
+    const paymentsCol = getPaymentsCollection();
+
+    await Promise.all([
+      bookingsCol.insertOne(bookingDoc),
+      amountPaid > 0
+        ? paymentsCol.insertOne({
+            paymentId: `PAY-${crypto.randomBytes(5).toString('hex').toUpperCase()}`,
+            transactionId: cleanPaymentId,
+            orderId: cleanOrderId,
+            bookingRef,
+            customerId,
+            amount: amountPaid,
+            type: 'payment',
+            method: cleanMethod,
+            paymentOption: normalizedOption,
+            status: 'Completed',
+            note: 'Online booking payment',
+            recordedBy: 'website',
+            createdAt: nowIso,
+          })
+        : Promise.resolve(),
+      writeActivityLog({
+        action: 'Website Booking Confirmed',
+        category: 'booking',
+        affectedRecord: `${bookingRef} (${guestName} • ${selectedDate})`,
+        affectedId: bookingRef,
+        newValue: { date: selectedDate, daysCount, amountPaid, paymentStatus },
+        adminUsername: 'website',
+        ip,
+      }),
+      cleanOrderId
+        ? ordersCol
+            .updateOne(
+              { orderId: cleanOrderId },
+              {
+                $set: {
+                  status: 'paid',
+                  bookingRef,
+                  paymentId: cleanPaymentId,
+                  updatedAt: nowIso,
+                },
+              }
+            )
+            .catch(() => {})
+        : Promise.resolve(),
+    ]);
+
+    const dispatchBookingAlerts = async () => {
+      const bookingAlertMsg = `*🌴 GVK RESORTS - NEW CONFIRMED BOOKING 🌴*\n━━━━━━━━━━━━━━━━━━━━━━\n📋 *Reference:* ${bookingRef}\n🔢 *Txn ID:* ${cleanPaymentId}\n👤 *Guest:* ${bookingDoc.guestName} (${bookingDoc.phone})\n✉️ *Email:* ${bookingDoc.email || 'N/A'}\n🏡 *Experience:* ${bookingDoc.experienceTitle}\n📅 *Dates:* ${bookingDoc.formattedDate}\n👥 *Guests:* ${bookingDetails.guestCount || 1}\n💰 *Amount Paid:* ₹${Number(bookingDoc.amountPaid).toLocaleString('en-IN')} (${bookingDoc.paymentOption})\n━━━━━━━━━━━━━━━━━━━━━━`;
+      sendWhatsAppAlert(bookingAlertMsg).catch(() => {});
+      const mailRes = await sendBookingEmailAlert(bookingDoc).catch((e) => {
+        console.error('[Email Error]', e);
+        return { ok: false };
+      });
+      await bookingsCol
+        .updateOne({ bookingRef }, { $set: { emailAlertSent: Boolean(mailRes?.ok) } })
+        .catch(() => {});
+    };
+
+    if (!deferEmail) {
+      if (process.env.VERCEL) {
+        await dispatchBookingAlerts();
+      } else {
+        void dispatchBookingAlerts();
+      }
+    }
+
+    console.log(
+      `[MongoDB] Booking confirmed & saved: ${bookingRef} - ${bookingDoc.guestName} (${bookingDoc.experienceTitle})`
+    );
+
+    return {
+      ok: true,
+      statusCode: 200,
+      bookingRef,
+      transactionId: cleanPaymentId,
+      booking: bookingDoc,
+    };
+  } catch (saveErr) {
+    await releaseAtomicDateLocks(lock.lockToken);
+    throw saveErr;
+  }
 }
 
 export async function handleApiRequest(req, res, next) {
@@ -162,9 +475,17 @@ export async function handleApiRequest(req, res, next) {
 
     // 2. Payment Gateway Config: GET /api/payment/config
     if (pathname === '/api/payment/config' && req.method === 'GET') {
+      const keyId = (process.env.RAZORPAY_KEY_ID || '').trim();
+      const keySecret = (process.env.RAZORPAY_KEY_SECRET || '').trim();
+      const isConfigured = Boolean(
+        /^rzp_(test|live)_[A-Za-z0-9]+$/.test(keyId) && keySecret.length >= 10
+      );
       return sendJson(res, 200, {
         ok: true,
-        keyId: process.env.RAZORPAY_KEY_ID || 'rzp_test_GVKResorts2026',
+        keyId: keyId || 'rzp_test_GVKResorts2026',
+        isConfigured,
+        isLive: keyId.startsWith('rzp_live_'),
+        currency: 'INR',
         merchantName: process.env.MERCHANT_NAME || 'GVK Resorts Private Limited',
         upiVpa: process.env.MERCHANT_UPI_VPA || '6302848001@ybl',
         phone: process.env.MERCHANT_PHONE || '6302848001',
@@ -179,6 +500,13 @@ export async function handleApiRequest(req, res, next) {
       const currency = body.currency || 'INR';
       const paymentOption = body.paymentOption || 'full';
       const bookingDetails = body.bookingDetails || {};
+
+      if (amount <= 0) {
+        return sendJson(res, 400, {
+          ok: false,
+          error: 'Valid payment amount is required.',
+        });
+      }
 
       if (bookingDetails.date) {
         const availCheck = await checkDateRangeAvailability(
@@ -196,10 +524,58 @@ export async function handleApiRequest(req, res, next) {
         }
       }
 
-      const orderId = `order_gvk_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
+      const keyId = (process.env.RAZORPAY_KEY_ID || '').trim();
+      const keySecret = (process.env.RAZORPAY_KEY_SECRET || '').trim();
+      const useRazorpayApi = Boolean(
+        /^rzp_(test|live)_[A-Za-z0-9]+$/.test(keyId) && keySecret.length >= 10
+      );
+
+      let orderId = `order_gvk_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
+      let amountPaise = Math.round(amount * 100);
+      let gateway = 'local';
+
+      if (useRazorpayApi) {
+        const authHeader = `Basic ${Buffer.from(`${keyId}:${keySecret}`).toString('base64')}`;
+        const rzpRes = await fetch('https://api.razorpay.com/v1/orders', {
+          method: 'POST',
+          headers: {
+            Authorization: authHeader,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            amount: amountPaise,
+            currency,
+            receipt: `gvk_${Date.now()}`,
+            notes: {
+              experience: String(bookingDetails.experienceTitle || '').slice(0, 60),
+              date: String(bookingDetails.date || ''),
+              guestName: String(bookingDetails.guestName || '').slice(0, 60),
+              paymentOption,
+            },
+          }),
+        });
+        const rzpData = await rzpRes.json().catch(() => ({}));
+        if (!rzpRes.ok || !rzpData?.id) {
+          const rzpErr =
+            rzpData?.error?.description ||
+            rzpData?.error?.reason ||
+            'Could not initialize Razorpay order. Please check Razorpay API credentials.';
+          return sendJson(res, 502, {
+            ok: false,
+            error: rzpErr,
+          });
+        }
+        orderId = rzpData.id;
+        amountPaise = Number(rzpData.amount) || amountPaise;
+        gateway = 'razorpay';
+      }
+
       const orderDoc = {
         orderId,
+        gateway,
+        razorpayMode: keyId.startsWith('rzp_live_') ? 'live' : 'test',
         amount,
+        amountPaise,
         currency,
         paymentOption,
         bookingDetails,
@@ -214,191 +590,205 @@ export async function handleApiRequest(req, res, next) {
         ok: true,
         orderId,
         amount,
+        amountPaise,
         currency,
-        key: process.env.RAZORPAY_KEY_ID || 'rzp_test_GVKResorts2026',
+        gateway,
+        key: keyId || 'rzp_test_GVKResorts2026',
       });
     }
 
     // 4. Verify Payment & Confirm Booking (Atomic Double-Booking Safe): POST /api/payment/verify
     if (pathname === '/api/payment/verify' && req.method === 'POST') {
       const body = await parseBody(req);
-      const orderId = sanitizeText(body.orderId || '', 120);
-      const paymentId = sanitizeText(body.paymentId || `TXN-${Date.now()}`, 120);
-      const signature = sanitizeText(body.signature || '', 240);
-      const paymentMethod = sanitizeText(body.paymentMethod || 'standard', 40);
-      const paymentOption = body.paymentOption === 'advance' ? 'advance' : 'full';
-      const deferEmail = Boolean(body.deferEmail);
-      const bookingDetails = body.bookingDetails || {};
-
-      const selectedDate = sanitizeText(bookingDetails.date || '', 16);
-      const daysCount = Math.max(1, Math.min(30, Number(bookingDetails.daysCount) || 1));
-
-      if (!isValidDateKey(selectedDate)) {
-        return sendJson(res, 400, {
-          ok: false,
-          error: 'Valid booking date (YYYY-MM-DD) is required.',
-        });
-      }
-
-      // Distinctive booking reference GVK-YYYY-XXXXX
-      const bookingRef = `GVK-${new Date().getFullYear()}-${Math.floor(10000 + Math.random() * 90000)}`;
-      const dateKeys = expandDateRange(selectedDate, daysCount);
-      const endDate = dateKeys[dateKeys.length - 1];
-
-      // Concurrency-safe atomic date lock via unique date index
-      const lock = await acquireAtomicDateLocks({
-        dateKeys,
-        status: 'booked',
-        reason: 'Already Booked',
-        note: `Website booking ${bookingRef}`,
-        bookingRef,
-        updatedBy: 'website',
+      const result = await confirmBookingTransaction({
+        orderId: body.orderId,
+        paymentId: body.paymentId,
+        signature: body.signature,
+        paymentMethod: body.paymentMethod,
+        paymentOption: body.paymentOption,
+        deferEmail: Boolean(body.deferEmail),
+        bookingDetails: body.bookingDetails || {},
+        ip: getClientIp(req),
+        enforceSignature: false,
       });
 
-      if (!lock.ok) {
-        return sendJson(res, 409, {
+      if (!result.ok) {
+        return sendJson(res, result.statusCode || 400, {
           ok: false,
-          code: 'DATE_UNAVAILABLE',
-          error: 'The resort is not available on your selected date. Please choose another date.',
-          conflictDate: lock.conflictDate || selectedDate,
+          code: result.code,
+          error: result.error,
+          conflictDate: result.conflictDate,
         });
       }
 
-      const nowIso = new Date().toISOString();
-      const guestName = sanitizeText(bookingDetails.guestName || 'Guest', 120);
-      const email = sanitizeText(bookingDetails.email || '', 120).toLowerCase();
-      const phone = sanitizeText(bookingDetails.phone || '', 30);
-      const totalAmount = Number(bookingDetails.totalAmount) || 0;
-      const amountPaid = Number(bookingDetails.payableAmount ?? bookingDetails.totalAmount) || 0;
-      const remainingAmount =
-        bookingDetails.remainingAmount !== undefined
-          ? Number(bookingDetails.remainingAmount)
-          : Math.max(0, totalAmount - amountPaid);
-      const paymentStatus =
-        amountPaid <= 0
-          ? 'Unpaid'
-          : totalAmount > 0 && amountPaid >= totalAmount
-          ? 'Fully Paid'
-          : 'Advance Paid';
+      return sendJson(res, 200, {
+        ok: true,
+        bookingRef: result.bookingRef,
+        transactionId: result.transactionId,
+        booking: result.booking,
+      });
+    }
 
-      let customerId = '';
-      try {
-        const customer = await upsertCustomer({ fullName: guestName, phone, email });
-        customerId = customer?.customerId || '';
+    // 4a-redirect. Razorpay Hosted/Redirect Callback Handler: POST /api/payment/razorpay-callback
+    if (pathname === '/api/payment/razorpay-callback' && req.method === 'POST') {
+      const body = await parseBody(req);
+      const fallbackOrderId = sanitizeText(parsedUrl.query?.fallbackOrderId || '', 120);
 
-        const bookingDoc = {
-          bookingRef,
-          orderId,
-          transactionId: paymentId,
-          signature,
-          paymentMethod,
-          paymentOption,
-          status: 'Confirmed',
-          bookingStatus: 'Confirmed',
-          paymentStatus,
-          amountPaid,
-          totalAmount,
-          remainingAmount,
-          guestName,
-          email,
-          phone,
-          customerId,
-          experienceId: sanitizeText(bookingDetails.experienceId || '', 60),
-          experienceTitle: sanitizeText(bookingDetails.experienceTitle || '', 120),
-          guestCount: Math.max(1, Number(bookingDetails.guestCount) || 1),
-          date: selectedDate,
-          endDate,
-          formattedDate:
-            sanitizeText(bookingDetails.formattedDate || '', 120) ||
-            (daysCount > 1
-              ? `${formatDateKeyReadable(selectedDate)} – ${formatDateKeyReadable(endDate)}`
-              : formatDateKeyReadable(selectedDate)),
-          daysCount,
-          duration: sanitizeText(bookingDetails.duration || '', 80),
-          source: 'website',
-          bookingDetails,
-          createdAt: nowIso,
-          updatedAt: nowIso,
-        };
-
-        const bookingsCol = getBookingsCollection();
-        const ordersCol = getOrdersCollection();
-        const paymentsCol = getPaymentsCollection();
-
-        await Promise.all([
-          bookingsCol.insertOne(bookingDoc),
-          amountPaid > 0
-            ? paymentsCol.insertOne({
-                paymentId: `PAY-${crypto.randomBytes(5).toString('hex').toUpperCase()}`,
-                transactionId: paymentId,
-                orderId,
-                bookingRef,
-                customerId,
-                amount: amountPaid,
-                type: 'payment',
-                method: paymentMethod,
-                paymentOption,
-                status: 'Completed',
-                note: 'Online booking payment',
-                recordedBy: 'website',
-                createdAt: nowIso,
-              })
-            : Promise.resolve(),
-          writeActivityLog({
-            action: 'Website Booking Confirmed',
-            category: 'booking',
-            affectedRecord: `${bookingRef} (${guestName} • ${selectedDate})`,
-            affectedId: bookingRef,
-            newValue: { date: selectedDate, daysCount, amountPaid, paymentStatus },
-            adminUsername: 'website',
-            ip: getClientIp(req),
-          }),
-          orderId
-            ? ordersCol
-                .updateOne(
-                  { orderId },
-                  { $set: { status: 'paid', bookingRef, paymentId, updatedAt: nowIso } }
-                )
-                .catch(() => {})
-            : Promise.resolve(),
-        ]);
-
-        const dispatchBookingAlerts = async () => {
-          const bookingAlertMsg = `*🌴 GVK RESORTS - NEW CONFIRMED BOOKING 🌴*\n━━━━━━━━━━━━━━━━━━━━━━\n📋 *Reference:* ${bookingRef}\n🔢 *Txn ID:* ${paymentId}\n👤 *Guest:* ${bookingDoc.guestName} (${bookingDoc.phone})\n✉️ *Email:* ${bookingDoc.email || 'N/A'}\n🏡 *Experience:* ${bookingDoc.experienceTitle}\n📅 *Dates:* ${bookingDoc.formattedDate}\n👥 *Guests:* ${bookingDetails.guestCount || 1}\n💰 *Amount Paid:* ₹${Number(bookingDoc.amountPaid).toLocaleString('en-IN')} (${bookingDoc.paymentOption})\n━━━━━━━━━━━━━━━━━━━━━━`;
-          sendWhatsAppAlert(bookingAlertMsg).catch(() => {});
-          const mailRes = await sendBookingEmailAlert(bookingDoc).catch((e) => {
-            console.error('[Email Error]', e);
-            return { ok: false };
-          });
-          await bookingsCol
-            .updateOne({ bookingRef }, { $set: { emailAlertSent: Boolean(mailRes?.ok) } })
-            .catch(() => {});
-        };
-
-        // When deferEmail is true, return immediately after DB saves; client triggers
-        // POST /api/payment/notify with keepalive:true so UI never waits on SMTP.
-        if (!deferEmail) {
-          if (process.env.VERCEL) {
-            await dispatchBookingAlerts();
-          } else {
-            void dispatchBookingAlerts();
-          }
+      let errorMeta = {};
+      if (typeof body['error[metadata]'] === 'string') {
+        try {
+          errorMeta = JSON.parse(body['error[metadata]']);
+        } catch {
+          errorMeta = {};
         }
-
-        console.log(
-          `[MongoDB] Booking confirmed & saved: ${bookingRef} - ${bookingDoc.guestName} (${bookingDoc.experienceTitle})`
-        );
-
-        return sendJson(res, 200, {
-          ok: true,
-          bookingRef,
-          transactionId: paymentId,
-          booking: bookingDoc,
-        });
-      } catch (saveErr) {
-        await releaseAtomicDateLocks(lock.lockToken);
-        throw saveErr;
+      } else if (body?.error?.metadata && typeof body.error.metadata === 'object') {
+        errorMeta = body.error.metadata;
       }
+
+      const failCode = sanitizeText(
+        body['error[code]'] || body?.error?.code || '',
+        80
+      );
+      const failReason = sanitizeText(
+        body['error[description]'] ||
+          body?.error?.description ||
+          body['error[reason]'] ||
+          body?.error?.reason ||
+          '',
+        240
+      );
+
+      const razorpayPaymentId = sanitizeText(
+        body.razorpay_payment_id || errorMeta?.payment_id || body['error[metadata][payment_id]'] || '',
+        120
+      );
+      const razorpayOrderId = sanitizeText(
+        body.razorpay_order_id ||
+          errorMeta?.order_id ||
+          body['error[metadata][order_id]'] ||
+          fallbackOrderId ||
+          '',
+        120
+      );
+      const razorpaySignature = sanitizeText(body.razorpay_signature || '', 240);
+
+      // If Razorpay posted an error payload or omitted signature/payment_id, redirect to Payment Failed screen
+      if (failCode || !razorpayPaymentId || !razorpaySignature) {
+        const finalCode = failCode || 'PAYMENT_FAILED';
+        const finalReason =
+          failReason ||
+          'Payment was not completed on Razorpay. No amount was booked — please try again.';
+
+        await recordFailedPaymentAttempt({
+          orderId: razorpayOrderId,
+          paymentId: razorpayPaymentId,
+          code: finalCode,
+          reason: finalReason,
+          ip: getClientIp(req),
+        });
+
+        const failParams = new URLSearchParams({
+          payment_status: 'failed',
+          code: finalCode,
+          reason: finalReason,
+        });
+        if (razorpayOrderId) failParams.set('orderId', razorpayOrderId);
+        if (razorpayPaymentId) failParams.set('paymentId', razorpayPaymentId);
+
+        return sendRedirect(res, 303, `/booking?${failParams.toString()}`);
+      }
+
+      // Hydrate original order & booking details from MongoDB
+      const ordersCol = getOrdersCollection();
+      const orderDoc = razorpayOrderId
+        ? await ordersCol.findOne({ orderId: razorpayOrderId })
+        : null;
+
+      if (!orderDoc || !orderDoc.bookingDetails) {
+        await recordFailedPaymentAttempt({
+          orderId: razorpayOrderId,
+          paymentId: razorpayPaymentId,
+          code: 'ORDER_NOT_FOUND',
+          reason: 'Order session expired or could not be matched. Please start your booking again.',
+          ip: getClientIp(req),
+        });
+        const failParams = new URLSearchParams({
+          payment_status: 'failed',
+          code: 'ORDER_NOT_FOUND',
+          reason: 'Order session could not be verified. Please try payment again.',
+        });
+        if (razorpayOrderId) failParams.set('orderId', razorpayOrderId);
+        if (razorpayPaymentId) failParams.set('paymentId', razorpayPaymentId);
+        return sendRedirect(res, 303, `/booking?${failParams.toString()}`);
+      }
+
+      const result = await confirmBookingTransaction({
+        orderId: razorpayOrderId,
+        paymentId: razorpayPaymentId,
+        signature: razorpaySignature,
+        paymentMethod: 'razorpay',
+        paymentOption: orderDoc.paymentOption || 'full',
+        deferEmail: true,
+        bookingDetails: orderDoc.bookingDetails,
+        ip: getClientIp(req),
+        enforceSignature: true,
+      });
+
+      if (!result.ok) {
+        const finalCode = result.code || 'PAYMENT_VERIFICATION_FAILED';
+        const finalReason =
+          result.error || 'Could not confirm your booking after Razorpay redirect.';
+        await recordFailedPaymentAttempt({
+          orderId: razorpayOrderId,
+          paymentId: razorpayPaymentId,
+          code: finalCode,
+          reason: finalReason,
+          ip: getClientIp(req),
+        });
+        const failParams = new URLSearchParams({
+          payment_status: 'failed',
+          code: finalCode,
+          reason: finalReason,
+        });
+        if (razorpayOrderId) failParams.set('orderId', razorpayOrderId);
+        if (razorpayPaymentId) failParams.set('paymentId', razorpayPaymentId);
+        return sendRedirect(res, 303, `/booking?${failParams.toString()}`);
+      }
+
+      const okParams = new URLSearchParams({
+        payment_status: 'confirmed',
+        bookingRef: result.bookingRef,
+        orderId: razorpayOrderId,
+        paymentId: result.transactionId || razorpayPaymentId,
+      });
+      return sendRedirect(res, 303, `/booking?${okParams.toString()}`);
+    }
+
+    // 4a-status. Read Confirmed/Failed Booking Summary After Razorpay Redirect: GET /api/payment/booking-status
+    if (pathname === '/api/payment/booking-status' && req.method === 'GET') {
+      const orderId = sanitizeText(parsedUrl.query?.orderId || '', 120);
+      const bookingRef = sanitizeText(parsedUrl.query?.bookingRef || '', 60);
+      if (!orderId) {
+        return sendJson(res, 400, { ok: false, error: 'orderId is required.' });
+      }
+      const [bookingsCol, ordersCol] = [getBookingsCollection(), getOrdersCollection()];
+      const booking = await bookingsCol.findOne(
+        bookingRef ? { orderId, bookingRef } : { orderId },
+        { projection: { _id: 0, signature: 0 } }
+      );
+      const order = await ordersCol.findOne(
+        { orderId },
+        { projection: { _id: 0 } }
+      );
+      if (!booking && !order) {
+        return sendJson(res, 404, { ok: false, error: 'Payment session not found.' });
+      }
+      return sendJson(res, 200, {
+        ok: true,
+        status: booking ? 'confirmed' : order?.status || 'created',
+        booking: booking || null,
+        order: order || null,
+      });
     }
 
     // 4b. Deferred Booking Confirmation Notification: POST /api/payment/notify
@@ -450,6 +840,19 @@ export async function handleApiRequest(req, res, next) {
         .catch(() => {});
 
       return sendJson(res, 200, { ok: true, emailSent: Boolean(mailRes?.ok) });
+    }
+
+    // 4c. Record Failed Payment Attempt: POST /api/payment/failed
+    if (pathname === '/api/payment/failed' && req.method === 'POST') {
+      const body = await parseBody(req);
+      await recordFailedPaymentAttempt({
+        orderId: body.orderId,
+        paymentId: body.paymentId,
+        code: body.code,
+        reason: body.reason,
+        ip: getClientIp(req),
+      });
+      return sendJson(res, 200, { ok: true });
     }
 
     // 5. Protected Bookings List: GET /api/bookings (Requires Admin Authentication!)
