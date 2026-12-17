@@ -69,16 +69,30 @@ export default function Navbar({ className = "", activePath }: NavbarProps) {
       rafId = requestAnimationFrame(evaluateNavbarSurface);
     };
 
+    const handleRouteSync = () => {
+      const nextPath = activePath || window.location.pathname.replace(/\/+$/, "") || "/";
+      setCurrentPath(nextPath);
+      setMobileMenuOpen(false);
+      requestAnimationFrame(() => {
+        evaluateNavbarSurface();
+        window.setTimeout(evaluateNavbarSurface, 60);
+      });
+    };
+
     evaluateNavbarSurface();
     const initTimer = window.setTimeout(evaluateNavbarSurface, 120);
     window.addEventListener("scroll", onScrollOrResize, { passive: true });
     window.addEventListener("resize", onScrollOrResize, { passive: true });
+    window.addEventListener("gvk-routechange", handleRouteSync);
+    window.addEventListener("popstate", handleRouteSync);
 
     return () => {
       window.clearTimeout(initTimer);
       if (rafId) cancelAnimationFrame(rafId);
       window.removeEventListener("scroll", onScrollOrResize);
       window.removeEventListener("resize", onScrollOrResize);
+      window.removeEventListener("gvk-routechange", handleRouteSync);
+      window.removeEventListener("popstate", handleRouteSync);
     };
   }, [activePath]);
 

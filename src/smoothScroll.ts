@@ -16,6 +16,32 @@ export function smoothScrollTo(destY: number) {
   }
 }
 
+export function instantScrollToTop() {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return
+  const html = document.documentElement
+  const body = document.body
+  const prevHtmlBehavior = html.style.scrollBehavior
+  const prevBodyBehavior = body ? body.style.scrollBehavior : ''
+  html.style.scrollBehavior = 'auto'
+  if (body) body.style.scrollBehavior = 'auto'
+  try {
+    window.scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior })
+  } catch {
+    window.scrollTo(0, 0)
+  }
+  requestAnimationFrame(() => {
+    try {
+      window.scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior })
+    } catch {
+      window.scrollTo(0, 0)
+    }
+    requestAnimationFrame(() => {
+      html.style.scrollBehavior = prevHtmlBehavior || 'smooth'
+      if (body) body.style.scrollBehavior = prevBodyBehavior || 'smooth'
+    })
+  })
+}
+
 export function scrollToHashTarget(hash: string, offset = 130) {
   if (!hash || hash.length <= 1) return
   const id = hash.startsWith('#') ? hash.slice(1) : hash

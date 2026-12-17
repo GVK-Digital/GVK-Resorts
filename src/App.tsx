@@ -21,7 +21,7 @@ const imgRectangle35 = "https://ik.imagekit.io/shiva789/Resorts_website/assets/7
 const imgRectangle36 = "https://ik.imagekit.io/shiva789/Resorts_website/assets/a74da.jpg?updatedAt=1796280967071";
 const imgRectangle37 = "https://ik.imagekit.io/shiva789/Resorts_website/assets/c88e0.jpg?updatedAt=1796280968749";
 const imgRectangle38 = "https://ik.imagekit.io/shiva789/Resorts_website/assets/6d775.jpg?updatedAt=1796280967388";
-const imgRectangle39 = "https://ik.imagekit.io/shiva789/Resorts_website/assets/6d775.jpg?updatedAt=1796280967388";
+const imgRectangle39 = "https://ik.imagekit.io/shiva789/Resorts_website/assets/experience-celebrations.jpg?updatedAt=1796280972060";
 const heroVideoSrc = "https://ik.imagekit.io/shiva789/Resorts_website/assets/home-hero-video.mp4?updatedAt=1796280980274";
 const heroMobileVideoSrc = "https://ik.imagekit.io/shiva789/Resorts_website/assets/home-hero-video-mobile.mp4?updatedAt=1796280980879";
 const heroVideoPosterSrc = `${assetPathPrefix}/home-hero-poster-desktop.jpg`;

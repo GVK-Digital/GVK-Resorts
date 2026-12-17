@@ -1,4 +1,4 @@
-import React from "react"
+import React, { Suspense, useEffect, useState } from "react"
 import ReactDOM from "react-dom/client"
 import HomePage from "./App"
 import ResortsPage from "./ResortsPage"
@@ -9,108 +9,60 @@ import ContactPage from "./ContactPage"
 import GalleryPage from "./GalleryPage"
 import FaqsPoliciesPage from "./FaqsPoliciesPage"
 import BookingPage from "./BookingPage"
-import AdminApp from "./admin/AdminApp"
 import FloatingContact from "./FloatingContact"
 import "./index.css"
-import { initSmoothScroll } from "./smoothScroll"
+import { initSmoothScroll, instantScrollToTop, scrollToHashTarget } from "./smoothScroll"
 
-const pathname = window.location.pathname.replace(/\/+$/, "")
-const isAdminRoute = pathname === "/admin" || pathname.startsWith("/admin/")
-if (!isAdminRoute) {
-  initSmoothScroll()
+const AdminApp = React.lazy(() => import("./admin/AdminApp"))
+
+interface RouteMeta {
+  cleanPath: string
+  isAdminRoute: boolean
+  isResortsRoute: boolean
+  isExperiencesRoute: boolean
+  isFacilitiesRoute: boolean
+  isPricingRoute: boolean
+  isGalleryRoute: boolean
+  isContactRoute: boolean
+  isFaqRoute: boolean
+  isBookingRoute: boolean
+  isHomePage: boolean
+  heroNodeId: string
+  pageSectionNodeIds: string[]
+  PageComponent: React.ComponentType
 }
-const isResortsRoute = pathname === "/resorts"
-const isExperiencesRoute = pathname === "/experiences"
-const isFacilitiesRoute = pathname === "/facilities"
-const isPricingRoute = pathname === "/pricing"
-const isGalleryRoute = pathname === "/gallery"
-const isContactRoute = pathname === "/contact"
-const isFaqRoute =
-  pathname === "/faqs-policies" ||
-  pathname === "/faq-policies" ||
-  pathname === "/faqs" ||
-  pathname === "/faq" ||
-  pathname === "/policies"
-const isBookingRoute =
-  pathname === "/booking" ||
-  pathname === "/book" ||
-  pathname === "/book-now" ||
-  pathname === "/plan-your-visit"
-const isHomePage =
-  !isAdminRoute &&
-  !isResortsRoute &&
-  !isExperiencesRoute &&
-  !isFacilitiesRoute &&
-  !isPricingRoute &&
-  !isGalleryRoute &&
-  !isContactRoute &&
-  !isFaqRoute &&
-  !isBookingRoute
 
-document.body.classList.toggle("gvk-admin-route", isAdminRoute)
-if (isAdminRoute) {
-  document.documentElement.style.background = "#ffffff"
-}
-document.body.classList.toggle("gvk-resorts-route", isResortsRoute)
-document.body.classList.toggle("gvk-experiences-route", isExperiencesRoute)
-document.body.classList.toggle("gvk-facilities-route", isFacilitiesRoute)
-document.body.classList.toggle("gvk-pricing-route", isPricingRoute)
-document.body.classList.toggle("gvk-gallery-route", isGalleryRoute)
-document.body.classList.toggle("gvk-contact-route", isContactRoute)
-document.body.classList.toggle("gvk-faqs-policies-route", isFaqRoute)
-document.body.classList.toggle("gvk-booking-route", isBookingRoute)
+function getRouteMeta(rawPathname: string): RouteMeta {
+  const cleanPath = (rawPathname || "/").replace(/\/+$/, "") || "/"
+  const isAdminRoute = cleanPath === "/admin" || cleanPath.startsWith("/admin/")
+  const isResortsRoute = cleanPath === "/resorts"
+  const isExperiencesRoute = cleanPath === "/experiences"
+  const isFacilitiesRoute = cleanPath === "/facilities"
+  const isPricingRoute = cleanPath === "/pricing"
+  const isGalleryRoute = cleanPath === "/gallery"
+  const isContactRoute = cleanPath === "/contact"
+  const isFaqRoute =
+    cleanPath === "/faqs-policies" ||
+    cleanPath === "/faq-policies" ||
+    cleanPath === "/faqs" ||
+    cleanPath === "/faq" ||
+    cleanPath === "/policies"
+  const isBookingRoute =
+    cleanPath === "/booking" ||
+    cleanPath === "/book" ||
+    cleanPath === "/book-now" ||
+    cleanPath === "/plan-your-visit"
+  const isHomePage =
+    !isAdminRoute &&
+    !isResortsRoute &&
+    !isExperiencesRoute &&
+    !isFacilitiesRoute &&
+    !isPricingRoute &&
+    !isGalleryRoute &&
+    !isContactRoute &&
+    !isFaqRoute &&
+    !isBookingRoute
 
-const App = isAdminRoute
-  ? AdminApp
-  : isBookingRoute
-    ? BookingPage
-  : isGalleryRoute
-    ? GalleryPage
-    : isResortsRoute
-      ? ResortsPage
-      : isExperiencesRoute
-        ? ExperiencesPage
-        : isFacilitiesRoute
-          ? FacilitiesPage
-          : isPricingRoute
-            ? PricingPage
-            : isContactRoute
-              ? ContactPage
-              : isFaqRoute
-                ? FaqsPoliciesPage
-                : HomePage
-
-const appRoot = document.getElementById("root")!
-
-const pageSectionNodeIds = isAdminRoute || isBookingRoute
-  ? []
-  : isGalleryRoute
-    ? ["538:2210", "538:2240"]
-    : isResortsRoute
-      ? ["538:1105", "538:1127", "538:1132", "538:1133", "538:1171"]
-      : isExperiencesRoute
-        ? ["538:1492", "538:1803"]
-        : isFacilitiesRoute
-          ? ["538:2007"]
-          : isPricingRoute
-            ? ["538:2942", "538:2965", "538:2990", "538:3016", "538:3034"]
-            : isContactRoute
-              ? ["538:3665", "538:3712"]
-              : isFaqRoute
-                ? ["538:3290"]
-                : [
-                    "538:242",
-                    "538:263",
-                    "538:270",
-                    "538:309",
-                    "538:362",
-                    "538:399",
-                    "538:439",
-                    "538:453",
-                    "538:513",
-                  ]
-
-const syncNavbarState = () => {
   const heroNodeId = isGalleryRoute
     ? "538:2172"
     : isResortsRoute
@@ -126,8 +78,115 @@ const syncNavbarState = () => {
               : isFaqRoute
                 ? "538:3230"
                 : "538:676"
-  const hero = appRoot.querySelector<HTMLElement>(`[data-node-id="${heroNodeId}"]`)
-  if (!hero) return
+
+  const pageSectionNodeIds = isAdminRoute || isBookingRoute
+    ? []
+    : isGalleryRoute
+      ? ["538:2210", "538:2240"]
+      : isResortsRoute
+        ? ["538:1105", "538:1127", "538:1132", "538:1133", "538:1171"]
+        : isExperiencesRoute
+          ? ["538:1492", "538:1803"]
+          : isFacilitiesRoute
+            ? ["538:2007"]
+            : isPricingRoute
+              ? ["538:2942", "538:2965", "538:2990", "538:3016", "538:3034"]
+              : isContactRoute
+                ? ["538:3665", "538:3712"]
+                : isFaqRoute
+                  ? ["538:3290"]
+                  : [
+                      "538:242",
+                      "538:263",
+                      "538:270",
+                      "538:309",
+                      "538:362",
+                      "538:399",
+                      "538:439",
+                      "538:453",
+                      "538:513",
+                    ]
+
+  const PageComponent = isAdminRoute
+    ? () => (
+        <Suspense
+          fallback={
+            <div className="min-h-screen bg-white flex items-center justify-center font-sans text-[#737373] text-[14px]">
+              Loading GVK Resorts Admin Console...
+            </div>
+          }
+        >
+          <AdminApp />
+        </Suspense>
+      )
+    : isBookingRoute
+      ? BookingPage
+      : isGalleryRoute
+        ? GalleryPage
+        : isResortsRoute
+          ? ResortsPage
+          : isExperiencesRoute
+            ? ExperiencesPage
+            : isFacilitiesRoute
+              ? FacilitiesPage
+              : isPricingRoute
+                ? PricingPage
+                : isContactRoute
+                  ? ContactPage
+                  : isFaqRoute
+                    ? FaqsPoliciesPage
+                    : HomePage
+
+  return {
+    cleanPath,
+    isAdminRoute,
+    isResortsRoute,
+    isExperiencesRoute,
+    isFacilitiesRoute,
+    isPricingRoute,
+    isGalleryRoute,
+    isContactRoute,
+    isFaqRoute,
+    isBookingRoute,
+    isHomePage,
+    heroNodeId,
+    pageSectionNodeIds,
+    PageComponent,
+  }
+}
+
+function applyRouteBodyClasses(meta: RouteMeta) {
+  document.body.classList.toggle("gvk-admin-route", meta.isAdminRoute)
+  if (meta.isAdminRoute) {
+    document.documentElement.style.background = "#ffffff"
+  } else {
+    document.documentElement.style.background = "#f7f5ef"
+  }
+  document.body.classList.toggle("gvk-resorts-route", meta.isResortsRoute)
+  document.body.classList.toggle("gvk-experiences-route", meta.isExperiencesRoute)
+  document.body.classList.toggle("gvk-facilities-route", meta.isFacilitiesRoute)
+  document.body.classList.toggle("gvk-pricing-route", meta.isPricingRoute)
+  document.body.classList.toggle("gvk-gallery-route", meta.isGalleryRoute)
+  document.body.classList.toggle("gvk-contact-route", meta.isContactRoute)
+  document.body.classList.toggle("gvk-faqs-policies-route", meta.isFaqRoute)
+  document.body.classList.toggle("gvk-booking-route", meta.isBookingRoute)
+  document.body.classList.remove("gvk-drawer-open")
+}
+
+let currentRouteMeta = getRouteMeta(window.location.pathname)
+if (!currentRouteMeta.isAdminRoute) {
+  initSmoothScroll()
+}
+applyRouteBodyClasses(currentRouteMeta)
+
+const appRoot = document.getElementById("root")!
+
+const syncNavbarState = () => {
+  const hero = appRoot.querySelector<HTMLElement>(`[data-node-id="${currentRouteMeta.heroNodeId}"]`)
+  if (!hero) {
+    document.body.classList.remove("gvk-nav-scrolled")
+    return
+  }
   document.body.classList.toggle(
     "gvk-nav-scrolled",
     hero.getBoundingClientRect().bottom <= 96,
@@ -163,17 +222,17 @@ window.addEventListener("resize", updateResponsiveState, { passive: true })
 window.addEventListener("orientationchange", updateResponsiveState, { passive: true })
 updateResponsiveState()
 
-if (!isAdminRoute && "IntersectionObserver" in window) {
-  const isHeroElement = (element: HTMLElement): boolean => {
+if (!currentRouteMeta.isAdminRoute && "IntersectionObserver" in window) {
+  const isHeroElement = (element: HTMLElement, meta: RouteMeta): boolean => {
     const nodeId = element.dataset.nodeId || ""
     if (
       element.tagName === "HEADER" ||
       element.tagName === "MAIN" ||
       element.classList.contains("booking-page") ||
       nodeId === "538:3876" ||
-      (isPricingRoute && (element.id === "pricing" || nodeId === "538:2941")) ||
-      (isExperiencesRoute && (element.id === "experiences" || nodeId === "538:1497")) ||
-      (isFacilitiesRoute && (element.id === "facilities" || nodeId === "538:1950")) ||
+      (meta.isPricingRoute && (element.id === "pricing" || nodeId === "538:2941")) ||
+      (meta.isExperiencesRoute && (element.id === "experiences" || nodeId === "538:1497")) ||
+      (meta.isFacilitiesRoute && (element.id === "facilities" || nodeId === "538:1950")) ||
       element.classList.contains("gvk-navbar-wrapper") ||
       element.id === "floating-contact-root" ||
       element.classList.contains("home-marquee-window") ||
@@ -237,8 +296,8 @@ if (!isAdminRoute && "IntersectionObserver" in window) {
     )
   }
 
-  const observeSection = (element: HTMLElement, index: number) => {
-    if (isHeroElement(element)) return
+  const observeSection = (element: HTMLElement, index: number, meta: RouteMeta) => {
+    if (isHeroElement(element, meta)) return
     if (element.tagName === "FOOTER" || element.classList.contains("gvk-footer")) return
     if (!element.classList.contains("gvk-motion-pending")) {
       element.classList.add("gvk-motion-pending")
@@ -250,8 +309,8 @@ if (!isAdminRoute && "IntersectionObserver" in window) {
     observeAfterStartingPaint(element, observedSections)
   }
 
-  const observeGalleryCards = () => {
-    if (!isGalleryRoute) return
+  const observeGalleryCards = (meta: RouteMeta) => {
+    if (!meta.isGalleryRoute) return
     const page = appRoot.firstElementChild as HTMLElement | null
     if (!page) return
     const galleryCards = page.querySelectorAll<HTMLElement>(
@@ -277,8 +336,8 @@ if (!isAdminRoute && "IntersectionObserver" in window) {
   }
 
   const checkVisibleElements = () => {
-    if (isGalleryRoute) {
-      observeGalleryCards()
+    if (currentRouteMeta.isGalleryRoute) {
+      observeGalleryCards(currentRouteMeta)
     }
     const scrollY = window.scrollY || document.documentElement.scrollTop || 0
     if (!hasUserScrolled && scrollY > 8) {
@@ -340,19 +399,21 @@ if (!isAdminRoute && "IntersectionObserver" in window) {
   }
 
   const revealPageSections = () => {
+    const meta = getRouteMeta(window.location.pathname)
+    currentRouteMeta = meta
     const page = appRoot.firstElementChild as HTMLElement | null
     if (!page) return
     syncNavbarState()
 
-    if (isAdminRoute || isBookingRoute) {
+    if (meta.isAdminRoute || meta.isBookingRoute) {
       return
     }
 
     let sectionIdx = 0
     Array.from(page.children).forEach((child) => {
       if (!(child instanceof HTMLElement)) return
-      if (isHeroElement(child)) return
-      observeSection(child, sectionIdx++)
+      if (isHeroElement(child, meta)) return
+      observeSection(child, sectionIdx++, meta)
     })
 
     const revealDirectionalRows = (listSelector: string) => {
@@ -384,27 +445,27 @@ if (!isAdminRoute && "IntersectionObserver" in window) {
         registerPart(textPart, imageIsRight ? "left" : "right")
       })
     }
-    if (isExperiencesRoute) revealDirectionalRows("#experiences")
-    if (isFacilitiesRoute) revealDirectionalRows("#facilities")
+    if (meta.isExperiencesRoute) revealDirectionalRows("#experiences")
+    if (meta.isFacilitiesRoute) revealDirectionalRows("#facilities")
 
-    if (isGalleryRoute) {
+    if (meta.isGalleryRoute) {
       page
         .querySelectorAll<HTMLElement>(
           "[data-node-id='538:2210'], [data-node-id='538:2220'], [data-node-id='538:2240']",
         )
         .forEach((el, idx) => {
-          observeSection(el, idx)
+          observeSection(el, idx, meta)
         })
-      observeGalleryCards()
+      observeGalleryCards(meta)
     }
 
-    if (isPricingRoute) {
+    if (meta.isPricingRoute) {
       page
         .querySelectorAll<HTMLElement>(
           "#day-outing, #celebrations, #overnight, [data-node-id='538:3016'], [data-node-id='538:3034']",
         )
         .forEach((sec, idx) => {
-          observeSection(sec, idx)
+          observeSection(sec, idx, meta)
         })
       page
         .querySelectorAll<HTMLElement>(
@@ -415,13 +476,13 @@ if (!isAdminRoute && "IntersectionObserver" in window) {
         })
     }
 
-    if (isContactRoute) {
+    if (meta.isContactRoute) {
       page
         .querySelectorAll<HTMLElement>(
           "[data-node-id='538:3665'], #send-message, [data-node-id='538:3712']",
         )
         .forEach((sec, idx) => {
-          observeSection(sec, idx)
+          observeSection(sec, idx, meta)
         })
       page
         .querySelectorAll<HTMLElement>(
@@ -432,7 +493,7 @@ if (!isAdminRoute && "IntersectionObserver" in window) {
         })
     }
 
-    if (isResortsRoute) {
+    if (meta.isResortsRoute) {
       const registerDirectionalPair = (leftSel: string, rightSel: string, delayBase = 0) => {
         const left = page.querySelector<HTMLElement>(leftSel)
         const right = page.querySelector<HTMLElement>(rightSel)
@@ -459,7 +520,7 @@ if (!isAdminRoute && "IntersectionObserver" in window) {
         })
     }
 
-    if (isExperiencesRoute) {
+    if (meta.isExperiencesRoute) {
       page
         .querySelectorAll<HTMLElement>("#experiences > div .bg-white")
         .forEach((card, idx) => {
@@ -467,13 +528,13 @@ if (!isAdminRoute && "IntersectionObserver" in window) {
         })
     }
 
-    if (isFaqRoute) {
+    if (meta.isFaqRoute) {
       page
         .querySelectorAll<HTMLElement>(
           "[data-node-id^='category-'], #faq-categories > div:last-child, [data-node-id='538:3290']",
         )
         .forEach((sec, idx) => {
-          observeSection(sec, idx)
+          observeSection(sec, idx, meta)
         })
       page
         .querySelectorAll<HTMLElement>("[data-node-id^='category-'] .bg-white")
@@ -482,12 +543,12 @@ if (!isAdminRoute && "IntersectionObserver" in window) {
         })
     }
 
-    pageSectionNodeIds.forEach((nodeId, index) => {
+    meta.pageSectionNodeIds.forEach((nodeId, index) => {
       const section = page.querySelector<HTMLElement>(`[data-node-id="${nodeId}"]`)
-      if (section) observeSection(section, 20 + index)
+      if (section) observeSection(section, 20 + index, meta)
     })
 
-    if (isHomePage) {
+    if (meta.isHomePage) {
       const registerDirectionalHomePair = (leftSel: string, rightSel: string) => {
         const left = page.querySelector<HTMLElement>(leftSel)
         const right = page.querySelector<HTMLElement>(rightSel)
@@ -532,8 +593,8 @@ if (!isAdminRoute && "IntersectionObserver" in window) {
 
       const heading = page.querySelector<HTMLElement>('[data-node-id="538:433"]')
       const strip = page.querySelector<HTMLElement>('[data-node-id="538:815"]')
-      if (heading) observeSection(heading, 1)
-      if (strip) observeSection(strip, 2)
+      if (heading) observeSection(heading, 1, meta)
+      if (strip) observeSection(strip, 2, meta)
       page
         .querySelectorAll<HTMLElement>("[data-node-id='538:815'] > div")
         .forEach((card, idx) => {
@@ -547,26 +608,138 @@ if (!isAdminRoute && "IntersectionObserver" in window) {
     }
   }
 
+  const resetScrollMotionForRoute = () => {
+    hasUserScrolled = (window.scrollY || document.documentElement.scrollTop || 0) > 8
+    requestAnimationFrame(() => {
+      revealPageSections()
+    })
+  }
+
   const sectionMountObserver = new MutationObserver(revealPageSections)
-  sectionMountObserver.observe(appRoot, { childList: true, subtree: isGalleryRoute })
+  sectionMountObserver.observe(appRoot, { childList: true, subtree: true })
   requestAnimationFrame(revealPageSections)
+  window.addEventListener("gvk-routechange", resetScrollMotionForRoute)
+  window.addEventListener("popstate", resetScrollMotionForRoute)
   window.addEventListener(
     "pagehide",
     () => {
       revealObserver.disconnect()
       sectionMountObserver.disconnect()
+      window.removeEventListener("gvk-routechange", resetScrollMotionForRoute)
+      window.removeEventListener("popstate", resetScrollMotionForRoute)
     },
     { once: true },
   )
 }
 
-ReactDOM.createRoot(document.getElementById("root")!).render(
+function SpaApp() {
+  const [routeUrl, setRouteUrl] = useState(() => `${window.location.pathname}${window.location.search}`)
+
+  useEffect(() => {
+    const syncRoute = () => {
+      const nextUrl = `${window.location.pathname}${window.location.search}`
+      const meta = getRouteMeta(window.location.pathname)
+      currentRouteMeta = meta
+      applyRouteBodyClasses(meta)
+      setRouteUrl(nextUrl)
+    }
+
+    const handleDocumentClick = (e: MouseEvent) => {
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) {
+        return
+      }
+      const anchor = (e.target as HTMLElement | null)?.closest?.("a")
+      if (!anchor) return
+      if (anchor.target && anchor.target !== "_self") return
+      if (anchor.hasAttribute("download")) return
+
+      const rawHref = anchor.getAttribute("href")
+      if (!rawHref || rawHref.startsWith("#") || rawHref.startsWith("mailto:") || rawHref.startsWith("tel:") || rawHref.startsWith("javascript:")) {
+        return
+      }
+
+      let target: URL
+      try {
+        target = new URL(rawHref, window.location.href)
+      } catch {
+        return
+      }
+
+      if (target.origin !== window.location.origin) return
+
+      const curMeta = getRouteMeta(window.location.pathname)
+      const nextMeta = getRouteMeta(target.pathname)
+      if (curMeta.isAdminRoute || nextMeta.isAdminRoute) return
+
+      // Same-page hash links are handled smoothly by smoothScroll.ts
+      if (target.pathname === window.location.pathname && target.search === window.location.search && target.hash) {
+        return
+      }
+
+      e.preventDefault()
+
+      // Clicking current route link without hash cleanly returns to top
+      if (target.pathname === window.location.pathname && target.search === window.location.search && !target.hash) {
+        instantScrollToTop()
+        return
+      }
+
+      window.history.pushState(null, "", `${target.pathname}${target.search}${target.hash}`)
+      currentRouteMeta = nextMeta
+      applyRouteBodyClasses(nextMeta)
+      setRouteUrl(`${target.pathname}${target.search}`)
+
+      if (!target.hash) {
+        instantScrollToTop()
+      }
+
+      window.dispatchEvent(new CustomEvent("gvk-routechange", { detail: { pathname: target.pathname } }))
+
+      if (target.hash) {
+        requestAnimationFrame(() => {
+          scrollToHashTarget(target.hash, 130)
+          window.setTimeout(() => scrollToHashTarget(target.hash, 130), 120)
+        })
+      }
+    }
+
+    // Gently pre-warm booking config on hover/focus of Book Now links
+    let warmStarted = false
+    const warmBookingBackend = () => {
+      if (warmStarted) return
+      warmStarted = true
+      void fetch("/api/payment/config", { cache: "no-store" }).catch(() => {})
+    }
+    const handlePointerHint = (e: Event) => {
+      const anchor = (e.target as HTMLElement | null)?.closest?.('a[href^="/booking"], a[href="/book"]')
+      if (anchor) warmBookingBackend()
+    }
+
+    window.addEventListener("popstate", syncRoute)
+    document.addEventListener("click", handleDocumentClick)
+    document.addEventListener("pointerenter", handlePointerHint, true)
+    document.addEventListener("focusin", handlePointerHint, true)
+
+    return () => {
+      window.removeEventListener("popstate", syncRoute)
+      document.removeEventListener("click", handleDocumentClick)
+      document.removeEventListener("pointerenter", handlePointerHint, true)
+      document.removeEventListener("focusin", handlePointerHint, true)
+    }
+  }, [])
+
+  const activeMeta = getRouteMeta(routeUrl.split("?")[0] || "/")
+  const PageComponent = activeMeta.PageComponent
+  return <PageComponent key={activeMeta.cleanPath} />
+}
+
+ReactDOM.createRoot(appRoot).render(
   <React.StrictMode>
-    <App />
+    <SpaApp />
   </React.StrictMode>,
 )
 
-if (!isAdminRoute) {
+if (!currentRouteMeta.isAdminRoute) {
   const floatingRootEl = document.createElement("div")
   floatingRootEl.id = "floating-contact-root"
   document.body.appendChild(floatingRootEl)

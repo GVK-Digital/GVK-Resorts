@@ -208,9 +208,11 @@ export default function BookingPage() {
     handleUrlChange();
     window.addEventListener("popstate", handleUrlChange);
     window.addEventListener("hashchange", handleUrlChange);
+    window.addEventListener("gvk-routechange", handleUrlChange);
     return () => {
       window.removeEventListener("popstate", handleUrlChange);
       window.removeEventListener("hashchange", handleUrlChange);
+      window.removeEventListener("gvk-routechange", handleUrlChange);
     };
   }, []);
   const [dropdownOpen, setDropdownOpen] = useState(false);
@@ -1480,7 +1482,7 @@ Thank you for choosing GVK Resorts! We look forward to hosting you.`;
       cancelled = true;
       controller.abort();
     };
-  }, [calendarView.year, calendarView.month, bookingStep, availabilityRefreshKey]);
+  }, [calendarView.year, calendarView.month, availabilityRefreshKey]);
 
   // Check exact date range availability: instant via cached month map, plus deduplicated live server sync
   useEffect(() => {
@@ -1560,7 +1562,7 @@ Thank you for choosing GVK Resorts! We look forward to hosting you.`;
     return () => {
       cancelled = true;
     };
-  }, [selectedDate, daysCount, bookingStep, availabilityRefreshKey]);
+  }, [selectedDate, daysCount, availabilityRefreshKey]);
 
   // Derived availability state backed strictly by backend database (no hardcoded dates)
   const isDateAvailable = useMemo(() => {
