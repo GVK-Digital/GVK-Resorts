@@ -50,6 +50,40 @@ loadEnv();
 
 const DB_NAME = (process.env.MONGODB_DB_NAME || 'GVK_Resorts_DB').trim();
 
+// Fast native OpenSSL scrypt hashing (~15ms) with transparent legacy bcrypt verification
+export function hashAdminPassword(plainPassword) {
+  return new Promise((resolve, reject) => {
+    const salt = crypto.randomBytes(16).toString('hex');
+    crypto.scrypt(String(plainPassword), salt, 64, { N: 16384, r: 8, p: 1 }, (err, derived) => {
+      if (err) return reject(err);
+      resolve(`scrypt$${salt}$${derived.toString('hex')}`);
+    });
+  });
+}
+
+export async function verifyAdminPassword(plainPassword, storedHash) {
+  const hashStr = String(storedHash || '');
+  if (!hashStr) return false;
+  if (hashStr.startsWith('scrypt$')) {
+    const parts = hashStr.split('$');
+    if (parts.length !== 3) return false;
+    const [, salt, expectedHex] = parts;
+    return new Promise((resolve) => {
+      crypto.scrypt(String(plainPassword), salt, 64, { N: 16384, r: 8, p: 1 }, (err, derived) => {
+        if (err) return resolve(false);
+        try {
+          const expectedBuf = Buffer.from(expectedHex, 'hex');
+          if (derived.length !== expectedBuf.length) return resolve(false);
+          resolve(crypto.timingSafeEqual(derived, expectedBuf));
+        } catch {
+          resolve(false);
+        }
+      });
+    });
+  }
+  return bcrypt.compare(String(plainPassword), hashStr);
+}
+
 const mongoState = globalThis.__gvkMongoState || (globalThis.__gvkMongoState = {
   client: null,
   db: null,
@@ -267,7 +301,7 @@ async function initDatabase(database) {
     });
 
     if (!existingAdmin && configuredPassword) {
-      const passwordHash = await bcrypt.hash(configuredPassword, 12);
+      const passwordHash = await hashAdminPassword(configuredPassword);
       const now = new Date().toISOString();
       await adminUsersCol.insertOne({
         adminId: `adm_${crypto.randomBytes(8).toString('hex')}`,

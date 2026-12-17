@@ -11,7 +11,11 @@ import {
 import { sendEnquiryEmailAlert, sendBookingEmailAlert } from './emailService.mjs';
 import { validatePhoneNumber, validateEmail } from './validation.mjs';
 import { handleAdminApi } from './adminRouter.mjs';
-import { authenticateAdminRequest } from './adminAuth.mjs';
+import {
+  authenticateAdminRequest,
+  parseCookies,
+  SESSION_COOKIE_NAME,
+} from './adminAuth.mjs';
 import { expandDateRange, formatDateKeyReadable, isValidDateKey } from './dateUtils.mjs';
 import {
   ENQUIRY_TYPES,
@@ -431,6 +435,15 @@ export async function handleApiRequest(req, res, next) {
   }
 
   try {
+    // Fast-path unauthenticated admin session checks while pre-warming MongoDB in background
+    if (pathname === '/api/admin/auth/session' && req.method === 'GET') {
+      const cookies = parseCookies(req);
+      if (!cookies[SESSION_COOKIE_NAME]) {
+        void connectDB().catch(() => {});
+        return sendJson(res, 401, { ok: false, error: 'Authentication required.' });
+      }
+    }
+
     // Ensure MongoDB connection is initialized
     await connectDB();
 

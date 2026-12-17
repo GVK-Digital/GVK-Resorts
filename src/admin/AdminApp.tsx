@@ -418,7 +418,10 @@ export default function AdminApp() {
     if (admin) {
       fetchOverview(Boolean(overviewData));
       void prefetchAdminWorkspace();
-      void checkForLiveUpdates();
+      const stampTimer = window.setTimeout(() => {
+        void checkForLiveUpdates();
+      }, 1500);
+      return () => window.clearTimeout(stampTimer);
     } else {
       lastSyncStampRef.current = '';
     }

@@ -1,10 +1,11 @@
 import crypto from 'crypto';
-import bcrypt from 'bcryptjs';
 import nodemailer from 'nodemailer';
 import {
   getAdminSessionsCollection,
   getAdminUsersCollection,
   getLoginAttemptsCollection,
+  hashAdminPassword,
+  verifyAdminPassword,
 } from './db.mjs';
 import { getClientIp, sanitizeText, writeActivityLog } from './domainService.mjs';
 import { getAdminEmail } from './emailService.mjs';
@@ -72,8 +73,8 @@ export async function checkLoginRateLimit(ip, usernameLower) {
   const keys = [`ip:${ip}`, ...(usernameLower ? [`user:${usernameLower}`] : [])];
   const now = Date.now();
 
-  for (const key of keys) {
-    const rec = await col.findOne({ key });
+  const records = await col.find({ key: { $in: keys } }).toArray();
+  for (const rec of records) {
     if (rec && rec.lockedUntil && new Date(rec.lockedUntil).getTime() > now) {
       const waitSeconds = Math.max(1, Math.ceil((new Date(rec.lockedUntil).getTime() - now) / 1000));
       return {
@@ -140,48 +141,60 @@ export async function loginAdmin(req, res, { username, password }) {
     return { ok: false, status: 400, error: 'Username and password are required.' };
   }
 
-  const rateStatus = await checkLoginRateLimit(ip, usernameLower);
+  const adminUsersCol = getAdminUsersCollection();
+  const [rateStatus, admin] = await Promise.all([
+    checkLoginRateLimit(ip, usernameLower),
+    adminUsersCol.findOne({ usernameLower }),
+  ]);
+
   if (rateStatus.blocked) {
-    await writeActivityLog({
+    const blockLog = writeActivityLog({
       action: 'Blocked Login Attempt (Rate Limited)',
       category: 'auth',
       affectedRecord: cleanUser,
       adminUsername: cleanUser,
       ip,
-    });
+    }).catch(() => {});
+    if (process.env.VERCEL) await blockLog;
     return { ok: false, status: 429, error: rateStatus.error, retryAfter: rateStatus.waitSeconds };
   }
 
-  const adminUsersCol = getAdminUsersCollection();
-  const admin = await adminUsersCol.findOne({ usernameLower });
-
   if (!admin) {
-    await recordFailedLogin(ip, usernameLower);
-    await writeActivityLog({
-      action: 'Failed Login Attempt',
-      category: 'auth',
-      affectedRecord: cleanUser,
-      adminUsername: cleanUser,
-      ip,
-    });
+    const failTasks = Promise.all([
+      recordFailedLogin(ip, usernameLower),
+      writeActivityLog({
+        action: 'Failed Login Attempt',
+        category: 'auth',
+        affectedRecord: cleanUser,
+        adminUsername: cleanUser,
+        ip,
+      }),
+    ]).catch(() => {});
+    if (process.env.VERCEL) await failTasks;
     return { ok: false, status: 401, error: 'Invalid administrator credentials.' };
   }
 
-  const passwordValid = await bcrypt.compare(String(password), admin.passwordHash);
+  const passwordValid = await verifyAdminPassword(String(password), admin.passwordHash);
   if (!passwordValid) {
-    await recordFailedLogin(ip, usernameLower);
-    await writeActivityLog({
-      action: 'Failed Login Attempt',
-      category: 'auth',
-      affectedRecord: admin.username,
-      affectedId: admin.adminId,
-      adminUsername: admin.username,
-      ip,
-    });
+    const failTasks = Promise.all([
+      recordFailedLogin(ip, usernameLower),
+      writeActivityLog({
+        action: 'Failed Login Attempt',
+        category: 'auth',
+        affectedRecord: admin.username,
+        affectedId: admin.adminId,
+        adminUsername: admin.username,
+        ip,
+      }),
+    ]).catch(() => {});
+    if (process.env.VERCEL) await failTasks;
     return { ok: false, status: 401, error: 'Invalid administrator credentials.' };
   }
 
-  await clearLoginAttempts(ip, usernameLower);
+  const needsFastHashUpgrade = !String(admin.passwordHash || '').startsWith('scrypt$');
+  const upgradedHash = needsFastHashUpgrade
+    ? await hashAdminPassword(String(password)).catch(() => '')
+    : '';
 
   const rawToken = crypto.randomBytes(32).toString('hex');
   const csrfToken = crypto.randomBytes(24).toString('hex');
@@ -190,8 +203,7 @@ export async function loginAdmin(req, res, { username, password }) {
   const nowIso = new Date(now).toISOString();
   const expiresAt = new Date(now + SESSION_MAX_AGE_SECONDS * 1000).toISOString();
 
-  const sessionsCol = getAdminSessionsCollection();
-  await sessionsCol.insertOne({
+  const sessionDoc = {
     tokenHash,
     csrfToken,
     adminId: admin.adminId,
@@ -202,23 +214,48 @@ export async function loginAdmin(req, res, { username, password }) {
     lastActiveAt: nowIso,
     expiresAt,
     createdAt: nowIso,
-  });
+  };
 
-  await adminUsersCol.updateOne(
-    { adminId: admin.adminId },
-    { $set: { lastLoginAt: nowIso, failedLoginAttempts: 0, lockedUntil: null, updatedAt: nowIso } }
-  );
+  const userUpdateSet = {
+    lastLoginAt: nowIso,
+    failedLoginAttempts: 0,
+    lockedUntil: null,
+    updatedAt: nowIso,
+    ...(upgradedHash ? { passwordHash: upgradedHash } : {}),
+  };
+
+  const sessionsCol = getAdminSessionsCollection();
+  const sessionWrite = sessionsCol.insertOne(sessionDoc);
+  const sideWrites = Promise.allSettled([
+    clearLoginAttempts(ip, usernameLower),
+    adminUsersCol.updateOne({ adminId: admin.adminId }, { $set: userUpdateSet }),
+    writeActivityLog({
+      action: 'Administrator Login',
+      category: 'auth',
+      affectedRecord: admin.username,
+      affectedId: admin.adminId,
+      adminUsername: admin.username,
+      ip,
+    }),
+  ]);
+
+  if (process.env.VERCEL) {
+    await Promise.all([sessionWrite, sideWrites]);
+  } else {
+    await sessionWrite;
+    void sideWrites;
+  }
+
+  // Warm in-memory session cache immediately so post-login dashboard API calls have 0ms auth overhead
+  if (authSessionCache.size > 30) authSessionCache.clear();
+  authSessionCache.set(tokenHash, {
+    session: sessionDoc,
+    admin: { ...admin, ...userUpdateSet },
+    lastActiveMs: now,
+    cachedAt: now,
+  });
 
   setSessionCookie(req, res, rawToken);
-
-  await writeActivityLog({
-    action: 'Administrator Login',
-    category: 'auth',
-    affectedRecord: admin.username,
-    affectedId: admin.adminId,
-    adminUsername: admin.username,
-    ip,
-  });
 
   return {
     ok: true,
@@ -379,12 +416,12 @@ export async function changeAdminPassword(req, auth, { currentPassword, newPassw
     return { ok: false, status: 404, error: 'Administrator account not found.' };
   }
 
-  const valid = await bcrypt.compare(String(currentPassword), admin.passwordHash);
+  const valid = await verifyAdminPassword(String(currentPassword), admin.passwordHash);
   if (!valid) {
     return { ok: false, status: 400, error: 'Current password is incorrect.' };
   }
 
-  const newHash = await bcrypt.hash(String(newPassword), 12);
+  const newHash = await hashAdminPassword(String(newPassword));
   const nowIso = new Date().toISOString();
   await adminUsersCol.updateOne(
     { adminId: admin.adminId },
@@ -509,7 +546,7 @@ export async function confirmPasswordReset(req, { username, code, newPassword })
     return { ok: false, status: 400, error: 'Invalid or expired password reset code.' };
   }
 
-  const newHash = await bcrypt.hash(String(newPassword), 12);
+  const newHash = await hashAdminPassword(String(newPassword));
   await adminUsersCol.updateOne(
     { adminId: admin.adminId },
     {
