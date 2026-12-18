@@ -212,7 +212,48 @@ export default function ReportsSection({ refreshTrigger }: { refreshTrigger?: nu
                   Total Bookings by Month
                 </h3>
               </div>
-              <div className="overflow-x-auto">
+              {/* Mobile Cards for Total Bookings by Month */}
+              <div className="sm:hidden space-y-2.5">
+                {report.bookingsByMonth.length === 0 ? (
+                  <p className="py-6 text-center text-[13px] text-[#737373]">
+                    No data in selected date range.
+                  </p>
+                ) : (
+                  report.bookingsByMonth.map((m) => (
+                    <div
+                      key={m.month}
+                      className="rounded-lg border border-[#E5E5E5] bg-[#FAFAFA] p-3 space-y-2 text-[12.5px]"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="font-semibold text-[#20242B]">{m.month}</span>
+                        <span className="font-semibold text-[#20242B] tabular-nums">
+                          {m.total} Total
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5 text-[12px]">
+                        <div className="flex items-center justify-between bg-white px-2.5 py-1 rounded border border-[#EBEBEB]">
+                          <span className="text-[#737373]">Confirmed</span>
+                          <span className="font-semibold text-[#16A34A] tabular-nums">{m.confirmed}</span>
+                        </div>
+                        <div className="flex items-center justify-between bg-white px-2.5 py-1 rounded border border-[#EBEBEB]">
+                          <span className="text-[#737373]">Completed</span>
+                          <span className="font-semibold text-[#253775] tabular-nums">{m.completed || 0}</span>
+                        </div>
+                        <div className="flex items-center justify-between bg-white px-2.5 py-1 rounded border border-[#EBEBEB]">
+                          <span className="text-[#737373]">Pending</span>
+                          <span className="font-semibold text-[#D97706] tabular-nums">{m.pending || 0}</span>
+                        </div>
+                        <div className="flex items-center justify-between bg-white px-2.5 py-1 rounded border border-[#EBEBEB]">
+                          <span className="text-[#737373]">Cancelled</span>
+                          <span className="font-semibold text-[#FF0008] tabular-nums">{m.cancelled}</span>
+                        </div>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              <div className="hidden sm:block overflow-x-auto">
                 <table className="w-full text-left border-collapse text-[13.5px]">
                   <thead className="border-b border-[#E5E5E5] text-[11.5px] uppercase tracking-[0.04em] font-semibold text-[#737373]">
                     <tr>
@@ -266,7 +307,33 @@ export default function ReportsSection({ refreshTrigger }: { refreshTrigger?: nu
                   Bookings & Recorded Revenue by Experience
                 </h3>
               </div>
-              <div className="overflow-x-auto">
+              {/* Mobile Cards for Revenue by Experience */}
+              <div className="sm:hidden space-y-2.5">
+                {report.bookingsByExperience.length === 0 ? (
+                  <p className="py-6 text-center text-[13px] text-[#737373]">
+                    No experience bookings in selected date range.
+                  </p>
+                ) : (
+                  report.bookingsByExperience.map((e) => (
+                    <div
+                      key={e.experience}
+                      className="rounded-lg border border-[#E5E5E5] bg-[#FAFAFA] p-3 flex items-center justify-between gap-3 text-[13px]"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-medium text-[#20242B] truncate">{e.experience}</div>
+                        <div className="text-[11.5px] text-[#737373] tabular-nums">
+                          {e.count} Bookings
+                        </div>
+                      </div>
+                      <div className="font-semibold text-[#16A34A] tabular-nums shrink-0">
+                        {formatINR(e.revenue)}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              <div className="hidden sm:block overflow-x-auto">
                 <table className="w-full text-left border-collapse text-[13.5px]">
                   <thead className="border-b border-[#E5E5E5] text-[11.5px] uppercase tracking-[0.04em] font-semibold text-[#737373]">
                     <tr>

@@ -725,8 +725,129 @@ export default function BookingsSection({
         </div>
       )}
 
-      {/* Modern Data Table */}
-      <div className="bg-[#FFFFFF] border border-[#E5E5E5] rounded-xl shadow-[0_1px_2px_rgba(0,0,0,0.03)] overflow-hidden">
+      {/* Responsive Mobile Cards (clear 3-zone hierarchy, fits inside mobile viewport) */}
+      <div className="md:hidden space-y-4">
+        {bookings.length === 0 ? (
+          <div className="bg-[#FFFFFF] border-[1.5px] border-[#CBD5E1] rounded-xl py-10 px-4 text-center text-[13px] text-[#737373]">
+            No bookings match the selected filters.
+          </div>
+        ) : (
+          bookings.map((b) => {
+            const cardAccentStroke =
+              b.bookingStatus === 'Confirmed'
+                ? 'border-l-[#16A34A]'
+                : b.bookingStatus === 'Pending'
+                ? 'border-l-[#D97706]'
+                : b.bookingStatus === 'Cancelled'
+                ? 'border-l-[#EF4444]'
+                : 'border-l-[#253775]';
+            return (
+            <div
+              key={b.bookingRef || b._id}
+              className={`bg-[#FFFFFF] border-[1.5px] border-[#CBD5E1] border-l-4 ${cardAccentStroke} rounded-xl p-4 shadow-[0_2px_8px_rgba(15,23,42,0.06)] space-y-3`}
+            >
+              {/* Zone 1: Booking ID + Status Pill */}
+              <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-[#F0F0F0]">
+                <div className="min-w-0">
+                  <div className="font-mono text-[13px] font-bold text-[#253775] truncate">
+                    {b.bookingRef}
+                  </div>
+                  <div className="text-[11px] text-[#737373] mt-0.5">
+                    Booked on {formatShortDate(b.createdAt)}
+                  </div>
+                </div>
+                <div className="shrink-0">
+                  <AdminSelect
+                    aria-label={`Change status for ${b.bookingRef}`}
+                    value={b.bookingStatus}
+                    disabled={updatingRowRef === b.bookingRef}
+                    onChange={(e) => handleQuickRowStatus(b, e.target.value as BookingStatus)}
+                    triggerVariant="pill"
+                    optionStyles={BOOKING_STATUS_SELECT_STYLES}
+                  >
+                    {BOOKING_STATUS_OPTIONS.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </AdminSelect>
+                </div>
+              </div>
+
+              {/* Zone 2: Guest Identity */}
+              <div className="min-w-0 space-y-0.5">
+                <div className="font-semibold text-[15px] text-[#20242B] truncate">
+                  {b.guestName}
+                </div>
+                <div className="text-[12.5px] text-[#525252] flex flex-col gap-0.5 break-all">
+                  <span className="tabular-nums">{b.phone}</span>
+                  {b.email && <span className="text-[#737373]">{b.email}</span>}
+                </div>
+              </div>
+
+              {/* Zone 3: Labeled Stay & Payment Summary */}
+              <div className="grid grid-cols-2 gap-3 bg-[#F9FAFB] border border-[#EBEBEB] rounded-lg p-3 text-[12px]">
+                <div className="min-w-0 space-y-1">
+                  <div className="text-[10.5px] uppercase tracking-[0.04em] font-semibold text-[#737373]">
+                    Stay Details
+                  </div>
+                  <div className="font-semibold text-[#20242B] truncate">
+                    {b.experienceTitle}
+                  </div>
+                  <div className="text-[#525252]">
+                    {formatShortDate(b.date)}
+                    {b.daysCount > 1 ? ` – ${formatShortDate(b.endDate)}` : ''}
+                  </div>
+                  <div className="text-[11px] text-[#737373]">
+                    {b.guestCount} Guests · {b.duration}
+                  </div>
+                </div>
+
+                <div className="text-right space-y-1">
+                  <div className="text-[10.5px] uppercase tracking-[0.04em] font-semibold text-[#737373]">
+                    Payment
+                  </div>
+                  <div className="font-bold text-[#20242B] tabular-nums text-[13.5px]">
+                    {formatINR(b.totalAmount)}
+                  </div>
+                  <div className="text-[11.5px] font-semibold text-[#16A34A] tabular-nums">
+                    Paid: {formatINR(b.amountPaid)}
+                  </div>
+                  <div className="text-[11px] text-[#737373] tabular-nums">
+                    Bal: {formatINR(b.remainingAmount)}
+                  </div>
+                  <div className="pt-0.5">
+                    <span
+                      className={`inline-block px-2 py-0.5 rounded-full text-[10.5px] font-medium border whitespace-nowrap ${
+                        statusBadge[b.paymentStatus] || ''
+                      }`}
+                    >
+                      {b.paymentStatus}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Zone 4: Clear Primary Tap Target */}
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenedViaExternalRef(false);
+                  openBookingDetail(b.bookingRef, false, b);
+                }}
+                className="w-full py-2 px-3 border border-[#E5E5E5] hover:border-[#253775] text-[#253775] rounded-lg text-[12.5px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer bg-[#FFFFFF] hover:bg-[#F5F7FF] transition-colors"
+              >
+                <Eye className="size-3.5" />
+                <span>View &amp; Manage Booking</span>
+              </button>
+            </div>
+            );
+          })
+        )}
+      </div>
+
+      {/* Modern Data Table (Desktop / Tablet) */}
+      <div className="hidden md:block bg-[#FFFFFF] border border-[#E5E5E5] rounded-xl shadow-[0_1px_2px_rgba(0,0,0,0.03)] overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-[13px]">
             <thead className="bg-[#F5F5F5]/80 border-b border-[#E5E5E5] text-[11.5px] uppercase tracking-[0.04em] font-semibold text-[#737373]">

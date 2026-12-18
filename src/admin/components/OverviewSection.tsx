@@ -199,7 +199,7 @@ export default function OverviewSection({ data, onNavigate }: OverviewSectionPro
               No booking records available yet.
             </p>
           ) : (
-            <div className="relative flex items-start gap-4 sm:gap-6 pt-5 pb-2 border-t border-dashed border-[#E5E5E5] overflow-x-auto">
+            <div className="relative grid grid-cols-2 sm:flex sm:items-start gap-4 sm:gap-6 pt-5 pb-2 border-t border-dashed border-[#E5E5E5] sm:overflow-x-auto">
               {bookingChart.map((bar) => {
                 const [yrStr, moStr] = bar.month.split('-');
                 const yrNum = Number(yrStr);
@@ -244,7 +244,7 @@ export default function OverviewSection({ data, onNavigate }: OverviewSectionPro
                   },
                 ];
                 return (
-                  <div key={bar.month} className="flex-1 min-w-[116px] flex flex-col items-center gap-2">
+                  <div key={bar.month} className="sm:flex-1 sm:min-w-[116px] flex flex-col items-center gap-2 min-w-0">
                     <div className="h-[152px] flex flex-col items-center justify-end gap-1.5">
                       <span className="text-[12px] font-semibold text-[#20242B] tabular-nums">
                         {bar.total} Total
@@ -432,7 +432,48 @@ export default function OverviewSection({ data, onNavigate }: OverviewSectionPro
               View All →
             </button>
           </div>
-          <div className="overflow-x-auto">
+          {/* Mobile Recent Bookings Cards */}
+          <div className="md:hidden space-y-2.5">
+            {recentBookings.length === 0 ? (
+              <p className="py-6 text-center text-[13px] text-[#737373]">No bookings found.</p>
+            ) : (
+              recentBookings.map((b) => (
+                <button
+                  key={b.bookingRef}
+                  type="button"
+                  onClick={() =>
+                    onNavigate({
+                      tab: 'bookings',
+                      bookingFilter: { status: 'ALL', upcoming: false, bookingRef: b.bookingRef },
+                    })
+                  }
+                  className="w-full text-left rounded-lg border border-[#E5E5E5] bg-[#FAFAFA]/70 p-3 space-y-2 hover:border-[#253775]/40 transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[#EFEFEF]">
+                    <span className="font-mono text-[12.5px] font-bold text-[#253775] truncate">
+                      {b.bookingRef}
+                    </span>
+                    <StatusChip status={b.bookingStatus} />
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-semibold text-[13.5px] text-[#20242B] truncate">
+                        {b.guestName}
+                      </div>
+                      <div className="text-[12px] text-[#737373] truncate">
+                        {b.experienceTitle} · {formatShortDate(b.date)}
+                      </div>
+                    </div>
+                    <div className="font-bold tabular-nums text-[13.5px] text-[#20242B] shrink-0">
+                      {formatINR(b.amountPaid)}
+                    </div>
+                  </div>
+                </button>
+              ))
+            )}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left border-collapse text-[13px]">
               <thead>
                 <tr className="border-b border-[#E5E5E5] text-[11.5px] uppercase tracking-[0.04em] text-[#737373]">

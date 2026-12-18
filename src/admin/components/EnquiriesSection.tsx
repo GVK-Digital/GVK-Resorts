@@ -354,8 +354,146 @@ export default function EnquiriesSection({
         </div>
       )}
 
-      {/* Enquiries Data Table */}
-      <div className="bg-[#FFFFFF] border border-[#E5E5E5] rounded-xl overflow-hidden shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
+      {/* Responsive Mobile Cards (clear separated cards inside mobile viewport) */}
+      <div className="md:hidden space-y-4">
+        {enquiries.length === 0 ? (
+          <div className="bg-[#FFFFFF] border-[1.5px] border-[#CBD5E1] rounded-xl py-10 px-4 text-center text-[13px] text-[#737373]">
+            No enquiries match the selected filters.
+          </div>
+        ) : (
+          enquiries.map((enq) => {
+            const pill = statusMeta[enq.status] || statusMeta.Closed;
+            const cardAccentStroke =
+              enq.status === 'New'
+                ? 'border-l-[#D97706]'
+                : enq.status === 'Resolved'
+                ? 'border-l-[#16A34A]'
+                : enq.status === 'Closed'
+                ? 'border-l-[#94A3B8]'
+                : 'border-l-[#253775]';
+            return (
+              <div
+                key={enq.enquiryRef}
+                className={`bg-[#FFFFFF] border-[1.5px] border-[#CBD5E1] border-l-4 ${cardAccentStroke} rounded-xl p-4 shadow-[0_2px_8px_rgba(15,23,42,0.06)] space-y-3`}
+              >
+                <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-[#F0F0F0]">
+                  <div className="min-w-0">
+                    <div className="font-mono text-[13px] font-bold text-[#253775] truncate">
+                      {enq.enquiryRef}
+                    </div>
+                    <div className="text-[11px] text-[#737373] mt-0.5">
+                      {formatDateTimeIST(enq.createdAt)}
+                    </div>
+                  </div>
+                  <select
+                    aria-label={`Change status for ${enq.enquiryRef}`}
+                    value={enq.status}
+                    disabled={saving}
+                    onChange={(e) =>
+                      handlePatchEnquiry(
+                        enq.enquiryRef,
+                        { status: e.target.value as EnquiryStatus },
+                        `Enquiry status updated to ${e.target.value}.`
+                      )
+                    }
+                    className={`px-2.5 py-1 rounded-full text-[11.5px] font-medium border cursor-pointer outline-none shrink-0 ${pill.badge}`}
+                  >
+                    {ENQUIRY_STATUSES.map((s) => (
+                      <option key={s} value={s}>
+                        {s}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <span className="font-semibold text-[15px] text-[#20242B] truncate">
+                      {enq.fullName}
+                    </span>
+                    <span className="text-[11px] px-2 py-0.5 rounded-md bg-[#F5F5F5] border border-[#E5E5E5] text-[#525252] font-medium">
+                      {enq.enquiryType || 'General Enquiry'}
+                    </span>
+                  </div>
+                  <div className="text-[12.5px] text-[#525252] flex flex-col gap-0.5 break-all">
+                    <span className="tabular-nums">{enq.phone}</span>
+                    {enq.email && <span className="text-[#737373]">{enq.email}</span>}
+                  </div>
+                  {enq.followUpDate && (
+                    <div className="text-[11.5px] text-[#253775] font-medium pt-0.5">
+                      Follow-up: {formatShortDate(enq.followUpDate)}
+                    </div>
+                  )}
+                </div>
+
+                <p className="line-clamp-3 text-[#20242B] m-0 text-[12.5px] leading-relaxed bg-[#F9FAFB] border border-[#EBEBEB] rounded-lg p-3">
+                  {enq.message}
+                </p>
+
+                <div className="flex items-center gap-2 pt-0.5">
+                  {enq.status === 'New' ? (
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() =>
+                        handlePatchEnquiry(
+                          enq.enquiryRef,
+                          { status: 'Contacted' },
+                          'Enquiry marked as Contacted.'
+                        )
+                      }
+                      className="flex-1 py-2 px-3 bg-[#253775] hover:bg-[#1E2E63] text-[#FFFFFF] rounded-lg text-[12.5px] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors shadow-xs"
+                    >
+                      <PhoneCall className="size-3.5" />
+                      <span>Mark Contacted</span>
+                    </button>
+                  ) : enq.status === 'Contacted' || enq.status === 'In Progress' ? (
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() =>
+                        handlePatchEnquiry(
+                          enq.enquiryRef,
+                          { status: 'Resolved' },
+                          'Enquiry marked as Resolved.'
+                        )
+                      }
+                      className="flex-1 py-2 px-3 bg-[#16A34A] hover:bg-[#15803D] text-[#FFFFFF] rounded-lg text-[12.5px] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors shadow-xs"
+                    >
+                      <CheckCircle2 className="size-3.5" />
+                      <span>Mark Resolved</span>
+                    </button>
+                  ) : (
+                    <span className="flex-1 py-2 px-3 rounded-lg border border-[#16A34A]/30 bg-[#F0FDF4] text-[#16A34A] text-[12.5px] font-medium inline-flex items-center justify-center gap-1.5">
+                      <CheckCircle2 className="size-3.5" />
+                      <span>{enq.status}</span>
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => openModal(enq)}
+                    className="py-2 px-3 border border-[#E5E5E5] hover:border-[#253775] bg-[#FFFFFF] text-[#20242B] rounded-lg text-[12.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors shrink-0"
+                  >
+                    <Eye className="size-3.5 text-[#253775]" />
+                    <span>Open</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteRef(enq.enquiryRef)}
+                    className="p-2 border border-[#FF0008]/30 text-[#FF0008] hover:bg-[#FFF5F5] rounded-lg cursor-pointer transition-colors shrink-0"
+                    aria-label={`Delete enquiry ${enq.enquiryRef}`}
+                  >
+                    <Trash2 className="size-4" />
+                  </button>
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      {/* Enquiries Data Table (Desktop / Tablet) */}
+      <div className="hidden md:block bg-[#FFFFFF] border border-[#E5E5E5] rounded-xl overflow-hidden shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-[13px]">
             <thead className="bg-[#F5F5F5]/80 border-b border-[#E5E5E5] text-[11.5px] uppercase tracking-[0.04em] font-semibold text-[#737373]">

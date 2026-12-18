@@ -202,7 +202,7 @@ export default function CustomersSection({
     <div className="space-y-4 text-[14px]">
       {/* Search Bar Card */}
       <div className="bg-[#FFFFFF] border border-[#E5E5E5] rounded-xl p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03)] flex flex-wrap items-center justify-between gap-3">
-        <div className="relative flex-1 min-w-[240px] max-w-[460px]">
+        <div className="relative flex-1 min-w-0 sm:min-w-[240px] max-w-[460px]">
           <Search className="size-4 text-[#737373] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
@@ -224,8 +224,68 @@ export default function CustomersSection({
         </div>
       )}
 
-      {/* Customers Directory Table */}
-      <div className="bg-[#FFFFFF] border border-[#E5E5E5] rounded-xl overflow-hidden shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
+      {/* Responsive Mobile Cards (clear separated cards inside mobile viewport) */}
+      <div className="md:hidden space-y-4">
+        {customers.length === 0 ? (
+          <div className="bg-[#FFFFFF] border-[1.5px] border-[#CBD5E1] rounded-xl py-10 px-4 text-center text-[13.5px] text-[#737373]">
+            No customer records found.
+          </div>
+        ) : (
+          customers.map((c) => (
+            <div
+              key={c.customerId}
+              className="bg-[#FFFFFF] border-[1.5px] border-[#CBD5E1] border-l-4 border-l-[#253775] rounded-xl p-4 shadow-[0_2px_8px_rgba(15,23,42,0.06)] space-y-3"
+            >
+              <div className="min-w-0 pb-2.5 border-b border-[#F0F0F0]">
+                <div className="font-semibold text-[15px] text-[#20242B] truncate">
+                  {c.fullName}
+                </div>
+                <div className="text-[11.5px] font-mono font-medium text-[#253775] mt-0.5 truncate">
+                  {c.customerId}
+                </div>
+              </div>
+
+              <div className="text-[12.5px] text-[#737373] space-y-0.5 break-all">
+                <div className="text-[#20242B] font-medium tabular-nums">{c.primaryPhone || '—'}</div>
+                <div>{c.primaryEmail || '—'}</div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2 bg-[#F9FAFB] border border-[#EBEBEB] rounded-lg p-2.5 text-center">
+                <div>
+                  <div className="text-[10.5px] uppercase text-[#737373] font-semibold">Bookings</div>
+                  <div className="text-[13.5px] font-bold text-[#20242B] tabular-nums mt-0.5">
+                    {c.totalBookings}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10.5px] uppercase text-[#737373] font-semibold">Enquiries</div>
+                  <div className="text-[13.5px] font-bold text-[#20242B] tabular-nums mt-0.5">
+                    {c.totalEnquiries}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10.5px] uppercase text-[#737373] font-semibold">Last Stay</div>
+                  <div className="text-[12px] font-semibold text-[#20242B] mt-0.5 truncate">
+                    {c.lastBookingDate ? formatShortDate(c.lastBookingDate) : '—'}
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => openProfile(c.customerId, c)}
+                className="w-full py-2 px-3 border border-[#E5E5E5] hover:border-[#253775] rounded-lg bg-[#FFFFFF] hover:bg-[#F5F7FF] text-[12.5px] font-semibold text-[#253775] flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <Eye className="size-3.5" />
+                <span>View Profile &amp; History</span>
+              </button>
+            </div>
+          ))
+        )}
+      </div>
+
+      {/* Customers Directory Table (Desktop / Tablet) */}
+      <div className="hidden md:block bg-[#FFFFFF] border border-[#E5E5E5] rounded-xl overflow-hidden shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-[13.5px]">
             <thead className="bg-[#F5F5F5]/80 border-b border-[#E5E5E5] text-[11.5px] uppercase tracking-[0.04em] font-semibold text-[#737373]">

@@ -72,7 +72,7 @@ export default function ActivityLogSection({ refreshTrigger }: { refreshTrigger?
       {/* Filter & Audit Status Bar */}
       <div className="bg-[#FFFFFF] border border-[#E5E5E5] rounded-xl p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03)] flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3 flex-1">
-          <div className="relative flex-1 min-w-[220px] max-w-[380px]">
+          <div className="relative flex-1 min-w-0 sm:min-w-[220px] max-w-[380px]">
             <Search className="size-4 text-[#737373] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
@@ -120,8 +120,60 @@ export default function ActivityLogSection({ refreshTrigger }: { refreshTrigger?
         </div>
       )}
 
-      {/* Audit Table */}
-      <div className="bg-[#FFFFFF] border border-[#E5E5E5] rounded-xl overflow-hidden shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
+      {/* Responsive Mobile Cards (clear separated audit cards inside mobile viewport) */}
+      <div className="md:hidden space-y-2.5">
+        {logs.length === 0 ? (
+          <div className="bg-[#FFFFFF] border border-[#E5E5E5] rounded-xl py-10 px-4 text-center text-[13px] text-[#737373]">
+            No audit records found.
+          </div>
+        ) : (
+          logs.map((log) => (
+            <button
+              key={log.logId}
+              type="button"
+              onClick={() => setSelectedLog(log)}
+              className="w-full text-left bg-[#FFFFFF] border border-[#E5E5E5] rounded-xl p-3.5 shadow-[0_1px_3px_rgba(0,0,0,0.04)] space-y-2 hover:border-[#253775]/40 transition-colors cursor-pointer"
+            >
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#F0F0F0]">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#F5F5F5] border border-[#E5E5E5] text-[#253775] text-[10.5px] uppercase tracking-[0.03em] font-semibold shrink-0">
+                    {log.category}
+                  </span>
+                  <span className="font-semibold text-[12.5px] text-[#20242B] truncate">
+                    {log.adminUsername}
+                  </span>
+                </div>
+                <span className="text-[11px] text-[#737373] shrink-0">
+                  {formatDateTimeIST(log.timestamp)}
+                </span>
+              </div>
+
+              <div className="font-semibold text-[13.5px] text-[#20242B] leading-snug">
+                {log.action}
+              </div>
+              {log.affectedRecord && (
+                <div className="text-[12px] text-[#525252] break-words">
+                  {log.affectedRecord}
+                </div>
+              )}
+
+              {(summarizeValue(log.previousValue) !== '—' || summarizeValue(log.newValue) !== '—') && (
+                <div className="grid grid-cols-1 gap-1 bg-[#F9FAFB] border border-[#EBEBEB] rounded-lg p-2.5 font-mono text-[11px] break-all">
+                  <div className="text-[#737373]">
+                    <span className="font-semibold">Prev:</span> {summarizeValue(log.previousValue)}
+                  </div>
+                  <div className="text-[#20242B]">
+                    <span className="font-semibold">New:</span> {summarizeValue(log.newValue)}
+                  </div>
+                </div>
+              )}
+            </button>
+          ))
+        )}
+      </div>
+
+      {/* Audit Table (Desktop / Tablet) */}
+      <div className="hidden md:block bg-[#FFFFFF] border border-[#E5E5E5] rounded-xl overflow-hidden shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-[13px]">
             <thead className="bg-[#F5F5F5]/80 border-b border-[#E5E5E5] text-[11.5px] uppercase tracking-[0.04em] font-semibold text-[#737373]">
