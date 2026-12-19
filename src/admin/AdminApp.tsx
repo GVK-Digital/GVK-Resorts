@@ -164,6 +164,7 @@ export default function AdminApp() {
     getCachedAdminData<OverviewPayload & { ok: boolean }>('/api/admin/overview')
   );
   const [overviewLoading, setOverviewLoading] = useState(false);
+  const [isManualRefreshing, setIsManualRefreshing] = useState(false);
   const [newEnquiryCount, setNewEnquiryCount] = useState(0);
   const [enquiryRefreshTrigger, setEnquiryRefreshTrigger] = useState(0);
   const [targetBookingRef, setTargetBookingRef] = useState('');
@@ -414,14 +415,40 @@ export default function AdminApp() {
     void checkForLiveUpdates({ skipSectionTrigger: true });
   }, [fetchOverview, checkForLiveUpdates]);
 
+  const handleManualRefresh = useCallback(async () => {
+    if (!admin || isManualRefreshing) return;
+    setIsManualRefreshing(true);
+    const startedAt = Date.now();
+    try {
+      setEnquiryRefreshTrigger((n) => n + 1);
+      await Promise.allSettled([
+        fetchOverview(true),
+        adminFetch<{ ok: boolean; stamp: string; newEnquiries: number }>(
+          '/api/admin/sync-stamp'
+        ).then((res) => {
+          if (typeof res.newEnquiries === 'number') {
+            setNewEnquiryCount(res.newEnquiries);
+          }
+          if (res.stamp) {
+            lastSyncStampRef.current = res.stamp;
+          }
+        }),
+        prefetchAdminWorkspace(),
+      ]);
+    } finally {
+      const elapsed = Date.now() - startedAt;
+      if (elapsed < 500) {
+        await new Promise((r) => window.setTimeout(r, 500 - elapsed));
+      }
+      setIsManualRefreshing(false);
+    }
+  }, [admin, isManualRefreshing, fetchOverview]);
+
   useEffect(() => {
     if (admin) {
       fetchOverview(Boolean(overviewData));
       void prefetchAdminWorkspace();
-      const stampTimer = window.setTimeout(() => {
-        void checkForLiveUpdates();
-      }, 1500);
-      return () => window.clearTimeout(stampTimer);
+      void checkForLiveUpdates();
     } else {
       lastSyncStampRef.current = '';
     }
@@ -461,7 +488,7 @@ export default function AdminApp() {
 
     const timer = window.setInterval(() => {
       void checkForLiveUpdates();
-    }, 4000);
+    }, 2500);
 
     window.addEventListener('focus', handleFocus);
     window.addEventListener('online', handleOnline);
@@ -718,14 +745,19 @@ export default function AdminApp() {
 
             <button
               type="button"
+              disabled={isManualRefreshing}
               onClick={() => {
-                void checkForLiveUpdates({ forceRefresh: true });
+                void handleManualRefresh();
               }}
-              className="h-9 inline-flex items-center gap-1.5 px-3 border border-[#E5E5E5] hover:border-[#253775] bg-[#FFFFFF] hover:bg-[#F5F5F5] rounded-lg text-[#20242B] text-[13px] font-medium cursor-pointer transition-colors"
+              className="h-9 inline-flex items-center gap-1.5 px-3 border border-[#E5E5E5] hover:border-[#253775] disabled:opacity-75 bg-[#FFFFFF] hover:bg-[#F5F5F5] rounded-lg text-[#20242B] text-[13px] font-medium cursor-pointer transition-colors"
               title="Refresh data"
               aria-label="Refresh dashboard data"
             >
-              <RefreshCw className={`size-3.5 text-[#253775] ${overviewLoading ? 'animate-spin' : ''}`} />
+              <RefreshCw
+                className={`size-3.5 text-[#253775] ${
+                  isManualRefreshing || overviewLoading ? 'animate-spin' : ''
+                }`}
+              />
               <span className="hidden sm:inline">Refresh</span>
             </button>
           </div>

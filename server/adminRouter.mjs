@@ -260,14 +260,15 @@ export async function handleAdminApi(req, res, pathname, parsedUrl, parseBody) {
         .toArray(),
     ]);
 
-    const keyOf = (arr, extra = '') => {
+    const keyOf = (arr, ...extras) => {
       const doc = arr?.[0];
       if (!doc) return '0';
-      return `${String(doc._id)}:${doc.updatedAt || doc.timestamp || doc.createdAt || ''}${extra ? `:${doc[extra] || ''}` : ''}`;
+      const extraVals = extras.map((field) => doc[field] || '').join(':');
+      return `${String(doc._id)}:${doc.updatedAt || doc.timestamp || doc.createdAt || ''}${extraVals ? `:${extraVals}` : ''}`;
     };
 
     const stamp = [
-      `${bookingCount}:${keyOf(latestBooking, 'bookingStatus')}`,
+      `${bookingCount}:${keyOf(latestBooking, 'bookingStatus', 'paymentStatus')}`,
       `${enquiryCount}:${newEnquiries}:${keyOf(latestEnquiry, 'status')}`,
       `${availCount}:${keyOf(latestAvail, 'status')}`,
       `${customerCount}:${keyOf(latestCustomer)}`,
