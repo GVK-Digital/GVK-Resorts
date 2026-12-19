@@ -10,6 +10,7 @@ import GalleryPage from "./GalleryPage"
 import FaqsPoliciesPage from "./FaqsPoliciesPage"
 import BookingPage from "./BookingPage"
 import FloatingContact from "./FloatingContact"
+import { isAdminRoutePath } from "./admin/adminRoute"
 import "./index.css"
 import { initSmoothScroll, instantScrollToTop, scrollToHashTarget } from "./smoothScroll"
 
@@ -34,7 +35,7 @@ interface RouteMeta {
 
 function getRouteMeta(rawPathname: string): RouteMeta {
   const cleanPath = (rawPathname || "/").replace(/\/+$/, "") || "/"
-  const isAdminRoute = cleanPath === "/admin" || cleanPath.startsWith("/admin/")
+  const isAdminRoute = isAdminRoutePath(cleanPath)
   const isResortsRoute = cleanPath === "/resorts"
   const isExperiencesRoute = cleanPath === "/experiences"
   const isFacilitiesRoute = cleanPath === "/facilities"

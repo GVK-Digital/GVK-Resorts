@@ -24,6 +24,7 @@ import {
   setAdminCsrfToken,
   setOnUnauthorizedHandler,
 } from './api';
+import { ADMIN_BASE_PATH } from './adminRoute';
 import AdminLogin from './AdminLogin';
 import OverviewSection from './components/OverviewSection';
 import BookingsSection from './components/BookingsSection';
@@ -57,7 +58,7 @@ const VALID_TABS: AdminTab[] = [
 ];
 
 function buildAdminUrl(target: AdminNavigationTarget): string {
-  if (target.tab === 'overview') return '/admin';
+  if (target.tab === 'overview') return ADMIN_BASE_PATH;
   const params = new URLSearchParams();
   params.set('section', target.tab);
   if (target.tab === 'bookings' && target.bookingFilter) {
@@ -89,7 +90,7 @@ function buildAdminUrl(target: AdminNavigationTarget): string {
   if (target.tab === 'customers' && target.customerFilter?.customerId) {
     params.set('customerId', target.customerFilter.customerId);
   }
-  return `/admin?${params.toString()}`;
+  return `${ADMIN_BASE_PATH}?${params.toString()}`;
 }
 
 function readTargetFromUrl(): AdminNavigationTarget {
@@ -255,9 +256,9 @@ export default function AdminApp() {
 
       if (target.tab === 'overview') {
         if (prevTab !== 'overview') {
-          window.history.pushState(state, '', '/admin');
+          window.history.pushState(state, '', ADMIN_BASE_PATH);
         } else {
-          window.history.replaceState(state, '', '/admin');
+          window.history.replaceState(state, '', ADMIN_BASE_PATH);
         }
       } else if (prevTab !== target.tab) {
         window.history.pushState(state, '', url);
@@ -280,12 +281,12 @@ export default function AdminApp() {
       window.history.replaceState(
         { gvkAdmin: true, isRootGuard: true, target: { tab: 'overview' } },
         '',
-        '/admin'
+        ADMIN_BASE_PATH
       );
       window.history.pushState(
         { gvkAdmin: true, target: { tab: 'overview' } },
         '',
-        '/admin'
+        ADMIN_BASE_PATH
       );
       if (initialTarget.tab !== 'overview') {
         window.history.pushState(
@@ -308,7 +309,7 @@ export default function AdminApp() {
         window.history.pushState(
           { gvkAdmin: true, target: { tab: 'overview' } },
           '',
-          '/admin'
+          ADMIN_BASE_PATH
         );
         applyTargetState({ tab: 'overview' });
         return;
@@ -513,7 +514,7 @@ export default function AdminApp() {
       setAdminCsrfToken('');
       clearAdminCache();
       historySeededRef.current = false;
-      window.history.replaceState(null, '', '/admin');
+      window.history.replaceState(null, '', ADMIN_BASE_PATH);
       setAdmin(null);
       setOverviewData(null);
       setSessionNotice('You have signed out cleanly.');

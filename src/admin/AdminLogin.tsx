@@ -251,7 +251,7 @@ export default function AdminLogin({ onLoginSuccess, sessionNotice }: AdminLogin
                     autoComplete="username"
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
-                    placeholder="GVK_Resorts"
+                    placeholder="Enter Username"
                     className="w-full bg-transparent text-[14px] text-[#20242B] outline-none placeholder:text-[#737373]"
                     required
                   />
@@ -346,7 +346,7 @@ export default function AdminLogin({ onLoginSuccess, sessionNotice }: AdminLogin
                     type="text"
                     value={resetUsername}
                     onChange={(e) => setResetUsername(e.target.value)}
-                    placeholder="GVK_Resorts"
+                    placeholder="Enter Username"
                     className="w-full bg-transparent text-[14px] text-[#20242B] outline-none"
                     required
                   />
