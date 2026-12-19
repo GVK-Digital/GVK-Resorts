@@ -95,7 +95,7 @@ const mongoState = globalThis.__gvkMongoState || (globalThis.__gvkMongoState = {
 function ensureInitializedInBackground(database) {
   if (!mongoState.initPromise) {
     mongoState.initPromise = new Promise((resolve) => {
-      // Defer background index/seed work briefly so the first public API query uses the fresh pool immediately
+      // Defer background index/seed work so initial API requests get uncontended pool access
       const timer = setTimeout(() => {
         initDatabase(database)
           .catch((err) => {
@@ -103,7 +103,7 @@ function ensureInitializedInBackground(database) {
             console.warn('[MongoDB] Background init notice:', err?.message || err);
           })
           .finally(resolve);
-      }, 200);
+      }, 1500);
       if (typeof timer.unref === 'function') {
         timer.unref();
       }
@@ -238,6 +238,8 @@ function derivePaymentStatus(totalAmount, amountPaid, rawPaymentStatus, bookingS
   return 'Advance Paid';
 }
 
+const DB_BOOTSTRAP_VERSION = 2;
+
 // Database Initialization (Indexes & Controlled Migration / Seeding)
 async function initDatabase(database) {
   try {
@@ -254,6 +256,14 @@ async function initDatabase(database) {
     const logsCol = database.collection('activity_logs');
     const settingsCol = database.collection('resort_settings');
 
+    const existingSettings = await settingsCol.findOne(
+      { key: 'default' },
+      { projection: { _id: 0, bootstrapVersion: 1 } }
+    );
+    if ((existingSettings?.bootstrapVersion || 0) >= DB_BOOTSTRAP_VERSION) {
+      return;
+    }
+
     // Create helpful indexes & uniqueness constraints
     await Promise.all([
       bookingsCol.createIndex({ bookingRef: 1 }, { unique: true, sparse: true }),
@@ -262,11 +272,13 @@ async function initDatabase(database) {
       bookingsCol.createIndex({ status: 1 }),
       bookingsCol.createIndex({ customerId: 1 }),
       bookingsCol.createIndex({ createdAt: -1 }),
+      bookingsCol.createIndex({ updatedAt: -1, createdAt: -1, _id: -1 }),
 
       enquiriesCol.createIndex({ enquiryRef: 1 }, { unique: true, sparse: true }),
       enquiriesCol.createIndex({ status: 1 }),
       enquiriesCol.createIndex({ customerId: 1 }),
       enquiriesCol.createIndex({ createdAt: -1 }),
+      enquiriesCol.createIndex({ updatedAt: -1, createdAt: -1, _id: -1 }),
 
       ordersCol.createIndex({ orderId: 1 }, { unique: true, sparse: true }),
 
@@ -278,6 +290,7 @@ async function initDatabase(database) {
       // Single full-resort booking/status constraint per calendar date
       availabilityCol.createIndex({ date: 1 }, { unique: true }),
       availabilityCol.createIndex({ status: 1 }),
+      availabilityCol.createIndex({ updatedAt: -1, createdAt: -1, _id: -1 }),
 
       paymentsCol.createIndex({ paymentId: 1 }, { unique: true, sparse: true }),
       paymentsCol.createIndex({ bookingRef: 1 }),
@@ -286,6 +299,7 @@ async function initDatabase(database) {
       customersCol.createIndex({ customerId: 1 }, { unique: true }),
       customersCol.createIndex({ mobileDigits: 1 }),
       customersCol.createIndex({ primaryEmail: 1 }),
+      customersCol.createIndex({ updatedAt: -1, createdAt: -1, _id: -1 }),
 
       notesCol.createIndex({ entityType: 1, entityId: 1, createdAt: -1 }),
       logsCol.createIndex({ timestamp: -1 }),
@@ -412,6 +426,10 @@ async function initDatabase(database) {
 
     // Backfill & normalize existing bookings, availability dates, customers & payment transactions once
     await migrateExistingData(database);
+    await settingsCol.updateOne(
+      { key: 'default' },
+      { $set: { bootstrapVersion: DB_BOOTSTRAP_VERSION } }
+    );
   } catch (initErr) {
     console.warn('[MongoDB] Index/Seed notice:', initErr.message);
   }

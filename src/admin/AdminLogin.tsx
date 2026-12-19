@@ -12,11 +12,11 @@ import {
   CalendarDays,
   MessageSquare,
 } from 'lucide-react';
-import { adminFetch, setAdminCsrfToken } from './api';
-import type { AdminUser } from './types';
+import { adminFetch, setAdminCsrfToken, setCachedAdminData } from './api';
+import type { AdminUser, OverviewPayload } from './types';
 
 interface AdminLoginProps {
-  onLoginSuccess: (admin: AdminUser) => void;
+  onLoginSuccess: (admin: AdminUser, preloadedOverview?: OverviewPayload | null) => void;
   sessionNotice?: string;
 }
 
@@ -53,13 +53,17 @@ export default function AdminLogin({ onLoginSuccess, sessionNotice }: AdminLogin
         ok: boolean;
         csrfToken: string;
         admin: AdminUser;
-      }>('/api/admin/auth/login', {
+        overview?: OverviewPayload;
+      }>('/api/admin/auth/login?withOverview=1', {
         method: 'POST',
         body: JSON.stringify({ username: username.trim(), password }),
       });
 
       setAdminCsrfToken(data.csrfToken);
-      onLoginSuccess(data.admin);
+      if (data.overview) {
+        setCachedAdminData('/api/admin/overview', data.overview);
+      }
+      onLoginSuccess(data.admin, data.overview || null);
     } catch (err: any) {
       setError(err?.message || 'Sign in failed. Please verify your credentials.');
     } finally {

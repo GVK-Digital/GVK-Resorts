@@ -25,6 +25,49 @@ export function notifyAdminDataUpdated(source = 'app') {
 const adminGetCache = new Map<string, any>();
 const inFlightGets = new Map<string, Promise<any>>();
 
+export const SESSION_WITH_OVERVIEW_PATH = '/api/admin/auth/session?withOverview=1';
+
+interface InitialSessionPreflight {
+  authenticated: boolean;
+  csrfToken?: string;
+  admin?: any;
+  overview?: any;
+}
+
+let initialSessionPreflightPromise: Promise<InitialSessionPreflight | null> | null = null;
+let initialSessionPreflightStartedAt = 0;
+
+export function preloadInitialAdminSession(): Promise<InitialSessionPreflight | null> {
+  if (typeof window === 'undefined') return Promise.resolve(null);
+  const now = Date.now();
+  if (!initialSessionPreflightPromise || now - initialSessionPreflightStartedAt > 3000) {
+    initialSessionPreflightStartedAt = now;
+    initialSessionPreflightPromise = fetch(SESSION_WITH_OVERVIEW_PATH, {
+      credentials: 'include',
+      cache: 'no-store',
+    })
+      .then(async (res) => {
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !data?.authenticated) {
+          return { authenticated: false };
+        }
+        if (data.csrfToken) {
+          csrfTokenMemory = data.csrfToken;
+        }
+        if (data.overview) {
+          adminGetCache.set('/api/admin/overview', data.overview);
+        }
+        return data as InitialSessionPreflight;
+      })
+      .catch(() => null);
+  }
+  return initialSessionPreflightPromise;
+}
+
+export function consumeInitialAdminSession(): Promise<InitialSessionPreflight | null> {
+  return preloadInitialAdminSession();
+}
+
 export function getCachedAdminData<T = any>(path: string): T | null {
   return adminGetCache.has(path) ? (adminGetCache.get(path) as T) : null;
 }
@@ -36,6 +79,8 @@ export function setCachedAdminData(path: string, data: any) {
 export function clearAdminCache() {
   adminGetCache.clear();
   inFlightGets.clear();
+  initialSessionPreflightPromise = null;
+  initialSessionPreflightStartedAt = 0;
 }
 
 export function getCurrentISTMonthKey(): string {
@@ -120,10 +165,12 @@ export async function adminFetch<T = any>(
   return promise;
 }
 
-export async function prefetchAdminWorkspace(): Promise<void> {
+export async function prefetchAdminWorkspace({
+  skipOverview = false,
+}: { skipOverview?: boolean } = {}): Promise<void> {
   const monthKey = getCurrentISTMonthKey();
   const endpoints = [
-    '/api/admin/overview',
+    ...(skipOverview ? [] : ['/api/admin/overview']),
     '/api/admin/bookings?sort=created_desc',
     `/api/admin/availability?month=${monthKey}`,
     '/api/admin/enquiries?',
@@ -132,7 +179,10 @@ export async function prefetchAdminWorkspace(): Promise<void> {
     '/api/admin/activity-logs?limit=150',
     '/api/admin/settings',
   ];
-  await Promise.allSettled(endpoints.map((ep) => adminFetch(ep)));
+  // Batch in small groups of 3 so background warmup never saturates browser HTTP sockets
+  for (let i = 0; i < endpoints.length; i += 3) {
+    await Promise.allSettled(endpoints.slice(i, i + 3).map((ep) => adminFetch(ep)));
+  }
 }
 
 export function formatINR(amount: number): string {

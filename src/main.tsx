@@ -11,10 +11,12 @@ import FaqsPoliciesPage from "./FaqsPoliciesPage"
 import BookingPage from "./BookingPage"
 import FloatingContact from "./FloatingContact"
 import { isAdminRoutePath } from "./admin/adminRoute"
+import { preloadInitialAdminSession } from "./admin/api"
 import "./index.css"
 import { initSmoothScroll, instantScrollToTop, scrollToHashTarget } from "./smoothScroll"
 
-const AdminApp = React.lazy(() => import("./admin/AdminApp"))
+const loadAdminApp = () => import("./admin/AdminApp")
+const AdminApp = React.lazy(loadAdminApp)
 
 interface RouteMeta {
   cleanPath: string
@@ -175,7 +177,10 @@ function applyRouteBodyClasses(meta: RouteMeta) {
 }
 
 let currentRouteMeta = getRouteMeta(window.location.pathname)
-if (!currentRouteMeta.isAdminRoute) {
+if (currentRouteMeta.isAdminRoute) {
+  void loadAdminApp()
+  void preloadInitialAdminSession()
+} else {
   initSmoothScroll()
 }
 applyRouteBodyClasses(currentRouteMeta)
@@ -183,6 +188,7 @@ applyRouteBodyClasses(currentRouteMeta)
 const appRoot = document.getElementById("root")!
 
 const syncNavbarState = () => {
+  if (currentRouteMeta.isAdminRoute) return
   const hero = appRoot.querySelector<HTMLElement>(`[data-node-id="${currentRouteMeta.heroNodeId}"]`)
   if (!hero) {
     document.body.classList.remove("gvk-nav-scrolled")

@@ -19,9 +19,11 @@ import {
   ADMIN_SYNC_STORAGE_KEY,
   adminFetch,
   clearAdminCache,
+  consumeInitialAdminSession,
   getCachedAdminData,
   prefetchAdminWorkspace,
   setAdminCsrfToken,
+  setCachedAdminData,
   setOnUnauthorizedHandler,
 } from './api';
 import { ADMIN_BASE_PATH } from './adminRoute';
@@ -332,15 +334,15 @@ export default function AdminApp() {
 
   useEffect(() => {
     let active = true;
-    adminFetch<{
-      ok: boolean;
-      authenticated: boolean;
-      csrfToken: string;
-      admin: AdminUser;
-    }>('/api/admin/auth/session')
+    consumeInitialAdminSession()
       .then((res) => {
-        if (active && res.authenticated) {
-          setAdminCsrfToken(res.csrfToken);
+        if (active && res?.authenticated && res.admin) {
+          if (res.csrfToken) setAdminCsrfToken(res.csrfToken);
+          if (res.overview) {
+            setCachedAdminData('/api/admin/overview', res.overview);
+            setOverviewData(res.overview);
+            setNewEnquiryCount(res.overview.stats?.newEnquiries || 0);
+          }
           setAdmin(res.admin);
         }
       })
@@ -446,13 +448,34 @@ export default function AdminApp() {
   }, [admin, isManualRefreshing, fetchOverview]);
 
   useEffect(() => {
-    if (admin) {
-      fetchOverview(Boolean(overviewData));
-      void prefetchAdminWorkspace();
-      void checkForLiveUpdates();
-    } else {
+    if (!admin) {
       lastSyncStampRef.current = '';
+      return;
     }
+
+    const cachedOverview =
+      overviewData || getCachedAdminData<OverviewPayload & { ok: boolean }>('/api/admin/overview');
+    if (cachedOverview) {
+      if (!overviewData) {
+        setOverviewData(cachedOverview);
+      }
+      setNewEnquiryCount(cachedOverview.stats?.newEnquiries || 0);
+    } else {
+      void fetchOverview(false);
+    }
+
+    // Let active tab render cleanly first, then warm secondary tabs and live-sync fingerprint
+    const prefetchTimer = window.setTimeout(() => {
+      void prefetchAdminWorkspace({ skipOverview: true });
+    }, 250);
+    const syncTimer = window.setTimeout(() => {
+      void checkForLiveUpdates();
+    }, 1200);
+
+    return () => {
+      window.clearTimeout(prefetchTimer);
+      window.clearTimeout(syncTimer);
+    };
   }, [admin, fetchOverview, checkForLiveUpdates]);
 
   useEffect(() => {
@@ -533,9 +556,13 @@ export default function AdminApp() {
     return (
       <AdminLogin
         sessionNotice={sessionNotice}
-        onLoginSuccess={(loggedInAdmin) => {
+        onLoginSuccess={(loggedInAdmin, preloadedOverview) => {
           setSessionNotice('');
           historySeededRef.current = false;
+          if (preloadedOverview) {
+            setOverviewData(preloadedOverview);
+            setNewEnquiryCount(preloadedOverview.stats?.newEnquiries || 0);
+          }
           setAdmin(loggedInAdmin);
         }}
       />

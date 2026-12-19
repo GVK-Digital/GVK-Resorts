@@ -131,6 +131,168 @@ function buildObjectIdOrRefQuery(idParam, refField) {
   return { $or: clauses };
 }
 
+async function buildOverviewPayload() {
+  const todayIST = getTodayIST();
+  const bookingsCol = getBookingsCollection();
+  const enquiriesCol = getEnquiriesCollection();
+  const customersCol = getCustomersCollection();
+  const availCol = getAvailabilityCollection();
+  const logsCol = getActivityLogsCollection();
+
+  const next14Keys = expandDateRange(todayIST, 14);
+
+  const [allBookingsRaw, allEnquiries, totalCustomers, futureAvailDocs, recentLogs] =
+    await Promise.all([
+      bookingsCol.find({}).sort({ createdAt: -1 }).toArray(),
+      enquiriesCol.find({}).sort({ createdAt: -1 }).toArray(),
+      customersCol.countDocuments(),
+      availCol
+        .find(
+          { date: { $gte: todayIST } },
+          { projection: { _id: 0, date: 1, status: 1, reason: 1, note: 1, updatedBy: 1, updatedAt: 1 } }
+        )
+        .toArray(),
+      logsCol.find({}).sort({ timestamp: -1 }).limit(12).toArray(),
+    ]);
+
+  const bookings = allBookingsRaw.map(normalizeBookingRecord);
+  let confirmedBookings = 0;
+  let pendingBookings = 0;
+  let cancelledBookings = 0;
+  const upcomingList = [];
+  const monthBuckets = new Map();
+  const next14Set = new Set(next14Keys);
+  const bookingByNext14Date = new Map();
+
+  for (const b of bookings) {
+    if (b.bookingStatus === 'Confirmed') confirmedBookings += 1;
+    else if (b.bookingStatus === 'Pending') pendingBookings += 1;
+    else if (b.bookingStatus === 'Cancelled') cancelledBookings += 1;
+
+    const isActive = b.bookingStatus === 'Confirmed' || b.bookingStatus === 'Pending';
+    if (isActive && (b.endDate || b.date) >= todayIST) {
+      upcomingList.push(b);
+      if (isValidDateKey(b.date)) {
+        const bDates = expandDateRange(b.date, Math.max(1, Number(b.daysCount) || 1));
+        for (const dk of bDates) {
+          if (next14Set.has(dk) && !bookingByNext14Date.has(dk)) {
+            bookingByNext14Date.set(dk, b);
+          }
+        }
+      }
+    }
+
+    const mKey = isValidDateKey(b.date)
+      ? b.date.slice(0, 7)
+      : String(b.createdAt || '').slice(0, 7);
+    if (mKey) {
+      if (!monthBuckets.has(mKey)) {
+        monthBuckets.set(mKey, { month: mKey, confirmed: 0, pending: 0, cancelled: 0, completed: 0, total: 0 });
+      }
+      const bucket = monthBuckets.get(mKey);
+      bucket.total += 1;
+      if (b.bookingStatus === 'Confirmed') bucket.confirmed += 1;
+      else if (b.bookingStatus === 'Pending') bucket.pending += 1;
+      else if (b.bookingStatus === 'Cancelled') bucket.cancelled += 1;
+      else if (b.bookingStatus === 'Completed') bucket.completed += 1;
+    }
+  }
+
+  upcomingList.sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+  const newEnquiries = allEnquiries.filter((e) => (e.status || 'New') === 'New').length;
+  const bookingChart = Array.from(monthBuckets.values()).sort((a, b) =>
+    a.month.localeCompare(b.month)
+  );
+
+  let blockedFutureCount = 0;
+  const availByDate = new Map();
+  for (const doc of futureAvailDocs) {
+    if (doc.status === 'booked' || doc.status === 'blocked' || doc.status === 'pending') {
+      blockedFutureCount += 1;
+    }
+    if (next14Set.has(doc.date)) {
+      availByDate.set(doc.date, doc);
+    }
+  }
+
+  const availabilitySummary = next14Keys.map((dk) => {
+    const availDoc = availByDate.get(dk);
+    const linkedBooking = bookingByNext14Date.get(dk);
+
+    let state = 'available';
+    let reason = '';
+    let note = '';
+
+    if (linkedBooking) {
+      const bStatus = String(linkedBooking.bookingStatus || '').toLowerCase();
+      state = bStatus === 'pending' ? 'pending' : 'booked';
+      reason = state === 'pending' ? 'Pending Reservation' : 'Already Booked';
+      note = availDoc?.note || '';
+    } else if (availDoc && availDoc.status === 'blocked') {
+      state = 'blocked';
+      reason = availDoc.reason || 'Maintenance';
+      note = availDoc.note || '';
+    } else if (availDoc && availDoc.status === 'booked') {
+      state = 'booked';
+      reason = availDoc.reason || 'Already Booked';
+      note = availDoc.note || '';
+    }
+
+    const base = {
+      date: dk,
+      state,
+      isPast: false,
+      isToday: dk === todayIST,
+      available: state === 'available',
+      reason,
+      note,
+      updatedBy: availDoc?.updatedBy || '',
+      updatedAt: availDoc?.updatedAt || '',
+    };
+
+    if (linkedBooking) {
+      base.booking = {
+        bookingRef: linkedBooking.bookingRef,
+        guestName: linkedBooking.guestName,
+        phone: linkedBooking.phone,
+        email: linkedBooking.email,
+        experienceTitle: linkedBooking.experienceTitle,
+        guestCount: linkedBooking.guestCount,
+        daysCount: linkedBooking.daysCount || 1,
+        date: linkedBooking.date,
+        endDate: linkedBooking.endDate || linkedBooking.date,
+        bookingStatus: linkedBooking.bookingStatus,
+        paymentStatus: linkedBooking.paymentStatus,
+        totalAmount: linkedBooking.totalAmount,
+        amountPaid: linkedBooking.amountPaid,
+      };
+    }
+
+    return base;
+  });
+
+  return {
+    ok: true,
+    todayIST,
+    stats: {
+      totalBookings: bookings.length,
+      upcomingBookings: upcomingList.length,
+      confirmedBookings,
+      pendingBookings,
+      cancelledBookings,
+      unavailableDates: blockedFutureCount,
+      newEnquiries,
+      totalCustomers,
+    },
+    bookingChart,
+    recentBookings: bookings.slice(0, 8),
+    latestEnquiries: allEnquiries.slice(0, 8),
+    upcomingReservations: upcomingList.slice(0, 8),
+    availabilitySummary,
+    recentActivity: recentLogs,
+  };
+}
+
 export async function handleAdminApi(req, res, pathname, parsedUrl, parseBody) {
   // Public-facing admin auth endpoints (rate-limited, never leak data)
   if (pathname === '/api/admin/auth/login' && req.method === 'POST') {
@@ -144,6 +306,12 @@ export async function handleAdminApi(req, res, pathname, parsedUrl, parseBody) {
         res.setHeader('Retry-After', String(result.retryAfter));
       }
       return sendJson(res, result.status || 401, { ok: false, error: result.error });
+    }
+    if (parsedUrl?.query?.withOverview === '1') {
+      const overview = await buildOverviewPayload().catch(() => null);
+      if (overview) {
+        return sendJson(res, 200, { ...result, overview });
+      }
     }
     return sendJson(res, 200, result);
   }
@@ -190,12 +358,16 @@ export async function handleAdminApi(req, res, pathname, parsedUrl, parseBody) {
 
   // Authenticated session status
   if (pathname === '/api/admin/auth/session' && req.method === 'GET') {
-    return sendJson(res, 200, {
+    const payload = {
       ok: true,
       authenticated: true,
       csrfToken: auth.session.csrfToken,
       admin: auth.admin,
-    });
+    };
+    if (query.withOverview === '1') {
+      payload.overview = await buildOverviewPayload();
+    }
+    return sendJson(res, 200, payload);
   }
 
   // Authenticated password change
@@ -282,94 +454,8 @@ export async function handleAdminApi(req, res, pathname, parsedUrl, parseBody) {
   // 1. OVERVIEW DASHBOARD: GET /api/admin/overview
   // =========================================================================
   if (pathname === '/api/admin/overview' && req.method === 'GET') {
-    const todayIST = getTodayIST();
-    const bookingsCol = getBookingsCollection();
-    const enquiriesCol = getEnquiriesCollection();
-    const customersCol = getCustomersCollection();
-    const availCol = getAvailabilityCollection();
-    const logsCol = getActivityLogsCollection();
-
-    const next14Keys = expandDateRange(todayIST, 14);
-    const currentMonthKey = todayIST.slice(0, 7);
-    const nextMonthKey = addDaysToDateKey(todayIST, 28).slice(0, 7);
-
-    const [allBookingsRaw, allEnquiries, totalCustomers, blockedFutureCount, recentLogs, cal1, cal2] =
-      await Promise.all([
-        bookingsCol.find({}).sort({ createdAt: -1 }).toArray(),
-        enquiriesCol.find({}).sort({ createdAt: -1 }).toArray(),
-        customersCol.countDocuments(),
-        availCol.countDocuments({
-          date: { $gte: todayIST },
-          status: { $in: ['booked', 'blocked', 'pending'] },
-        }),
-        logsCol.find({}).sort({ timestamp: -1 }).limit(12).toArray(),
-        getMonthCalendarData(currentMonthKey, { includeDetails: true }),
-        nextMonthKey !== currentMonthKey
-          ? getMonthCalendarData(nextMonthKey, { includeDetails: true })
-          : Promise.resolve({ days: [] }),
-      ]);
-
-    const bookings = allBookingsRaw.map(normalizeBookingRecord);
-    const confirmedBookings = bookings.filter((b) => b.bookingStatus === 'Confirmed').length;
-    const pendingBookings = bookings.filter((b) => b.bookingStatus === 'Pending').length;
-    const cancelledBookings = bookings.filter((b) => b.bookingStatus === 'Cancelled').length;
-    const upcomingList = bookings
-      .filter(
-        (b) =>
-          (b.bookingStatus === 'Confirmed' || b.bookingStatus === 'Pending') &&
-          (b.endDate || b.date) >= todayIST
-      )
-      .sort((a, b) => (a.date || '').localeCompare(b.date || ''));
-
-    const newEnquiries = allEnquiries.filter((e) => (e.status || 'New') === 'New').length;
-
-    // Booking chart by month (YYYY-MM) from real DB records
-    const monthBuckets = new Map();
-    for (const b of bookings) {
-      const mKey = isValidDateKey(b.date)
-        ? b.date.slice(0, 7)
-        : String(b.createdAt || '').slice(0, 7);
-      if (!mKey) continue;
-      if (!monthBuckets.has(mKey)) {
-        monthBuckets.set(mKey, { month: mKey, confirmed: 0, pending: 0, cancelled: 0, completed: 0, total: 0 });
-      }
-      const bucket = monthBuckets.get(mKey);
-      bucket.total += 1;
-      if (b.bookingStatus === 'Confirmed') bucket.confirmed += 1;
-      else if (b.bookingStatus === 'Pending') bucket.pending += 1;
-      else if (b.bookingStatus === 'Cancelled') bucket.cancelled += 1;
-      else if (b.bookingStatus === 'Completed') bucket.completed += 1;
-    }
-    const bookingChart = Array.from(monthBuckets.values()).sort((a, b) =>
-      a.month.localeCompare(b.month)
-    );
-
-    // Next 14 days availability summary
-    const dayByDate = new Map([...cal1.days, ...cal2.days].map((d) => [d.date, d]));
-    const availabilitySummary = next14Keys.map(
-      (dk) => dayByDate.get(dk) || { date: dk, state: 'available', available: true, isPast: false }
-    );
-
-    return sendJson(res, 200, {
-      ok: true,
-      todayIST,
-      stats: {
-        totalBookings: bookings.length,
-        upcomingBookings: upcomingList.length,
-        confirmedBookings,
-        pendingBookings,
-        cancelledBookings,
-        unavailableDates: blockedFutureCount,
-        newEnquiries,
-        totalCustomers,
-      },
-      bookingChart,
-      recentBookings: bookings.slice(0, 8),
-      latestEnquiries: allEnquiries.slice(0, 8),
-      upcomingReservations: upcomingList.slice(0, 8),
-      availabilitySummary,
-      recentActivity: recentLogs,
-    });
+    const overview = await buildOverviewPayload();
+    return sendJson(res, 200, overview);
   }
 
   // =========================================================================
@@ -1382,17 +1468,28 @@ export async function handleAdminApi(req, res, pathname, parsedUrl, parseBody) {
 
     const [customers, bookingsRaw, enquiriesRaw] = await Promise.all([
       customersCol.find({}).sort({ updatedAt: -1 }).toArray(),
-      bookingsCol.find({}).toArray(),
-      enquiriesCol.find({}).toArray(),
+      bookingsCol.find({}, { projection: { _id: 0, customerId: 1, date: 1 } }).toArray(),
+      enquiriesCol.find({}, { projection: { _id: 0, customerId: 1 } }).toArray(),
     ]);
 
-    const bookings = bookingsRaw.map(normalizeBookingRecord);
+    const bookingsByCustomer = new Map();
+    for (const b of bookingsRaw) {
+      if (!b.customerId) continue;
+      if (!bookingsByCustomer.has(b.customerId)) bookingsByCustomer.set(b.customerId, []);
+      bookingsByCustomer.get(b.customerId).push(b);
+    }
+    const enquiryCountByCustomer = new Map();
+    for (const e of enquiriesRaw) {
+      if (!e.customerId) continue;
+      enquiryCountByCustomer.set(e.customerId, (enquiryCountByCustomer.get(e.customerId) || 0) + 1);
+    }
+
     const q = String(query.q || '').trim().toLowerCase();
 
     const enriched = customers
       .map((c) => {
-        const cBookings = bookings.filter((b) => b.customerId === c.customerId);
-        const cEnquiries = enquiriesRaw.filter((e) => e.customerId === c.customerId);
+        const cBookings = bookingsByCustomer.get(c.customerId) || [];
+        const totalEnquiries = enquiryCountByCustomer.get(c.customerId) || 0;
         const sortedDates = cBookings
           .map((b) => b.date)
           .filter(Boolean)
@@ -1407,7 +1504,7 @@ export async function handleAdminApi(req, res, pathname, parsedUrl, parseBody) {
           emails: c.emails || [],
           totalBookings: cBookings.length,
           lastBookingDate: sortedDates[0] || '',
-          totalEnquiries: cEnquiries.length,
+          totalEnquiries,
           notes: c.notes || '',
           createdAt: c.createdAt,
           updatedAt: c.updatedAt,
