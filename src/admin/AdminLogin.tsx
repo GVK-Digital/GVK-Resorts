@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Lock,
   User,
@@ -25,6 +25,16 @@ const GVK_LOGO_COLOR =
 const GVK_LOGO_WHITE =
   'https://ik.imagekit.io/shiva789/Resorts_website/assets/gvk-resorts-logo-white.png?updatedAt=1796280973635';
 
+let lastWarmAuthAt = 0;
+
+function warmAuthBackend() {
+  if (typeof window === 'undefined') return;
+  const now = Date.now();
+  if (now - lastWarmAuthAt < 15000) return;
+  lastWarmAuthAt = now;
+  void fetch('/api/health', { cache: 'no-store' }).catch(() => {});
+}
+
 export default function AdminLogin({ onLoginSuccess, sessionNotice }: AdminLoginProps) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -42,6 +52,10 @@ export default function AdminLogin({ onLoginSuccess, sessionNotice }: AdminLogin
   const [resetSuccessNonce, setResetSuccessNonce] = useState(0);
   const [resetStatus, setResetStatus] = useState('');
   const [resetError, setResetError] = useState('');
+
+  useEffect(() => {
+    warmAuthBackend();
+  }, []);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -283,6 +297,7 @@ export default function AdminLogin({ onLoginSuccess, sessionNotice }: AdminLogin
                     type="text"
                     autoComplete="username"
                     value={username}
+                    onFocus={warmAuthBackend}
                     onChange={(e) => setUsername(e.target.value)}
                     placeholder="Enter Username"
                     className="w-full bg-transparent text-[14px] text-[#20242B] outline-none placeholder:text-[#737373]"
@@ -323,6 +338,7 @@ export default function AdminLogin({ onLoginSuccess, sessionNotice }: AdminLogin
                     type={showPassword ? 'text' : 'password'}
                     autoComplete={resetSuccessNonce > 0 ? 'off' : 'current-password'}
                     value={password}
+                    onFocus={warmAuthBackend}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="Enter your password"
                     className="w-full bg-transparent text-[14px] text-[#20242B] outline-none placeholder:text-[#737373]"

@@ -79,12 +79,13 @@ export async function checkLoginRateLimit(ip, usernameLower) {
       const waitSeconds = Math.max(1, Math.ceil((new Date(rec.lockedUntil).getTime() - now) / 1000));
       return {
         blocked: true,
+        hasRecords: true,
         waitSeconds,
         error: `Too many failed login attempts. Please try again in ${Math.ceil(waitSeconds / 60)} minute(s).`,
       };
     }
   }
-  return { blocked: false };
+  return { blocked: false, hasRecords: records.length > 0 };
 }
 
 export async function recordFailedLogin(ip, usernameLower) {
@@ -231,7 +232,7 @@ export async function loginAdmin(req, res, { username, password, onAuthenticated
       : Promise.resolve(null);
   const sessionWrite = sessionsCol.insertOne(sessionDoc);
   const sideWrites = Promise.allSettled([
-    clearLoginAttempts(ip, usernameLower),
+    ...(rateStatus.hasRecords ? [clearLoginAttempts(ip, usernameLower)] : []),
     adminUsersCol.updateOne({ adminId: admin.adminId }, { $set: userUpdateSet }),
     writeActivityLog({
       action: 'Administrator Login',
