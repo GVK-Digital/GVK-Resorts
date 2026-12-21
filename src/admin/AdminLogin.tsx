@@ -36,12 +36,17 @@ export default function AdminLogin({ onLoginSuccess, sessionNotice }: AdminLogin
   const [resetUsername, setResetUsername] = useState('');
   const [resetCode, setResetCode] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [resetSuccessNonce, setResetSuccessNonce] = useState(0);
   const [resetStatus, setResetStatus] = useState('');
   const [resetError, setResetError] = useState('');
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    setResetStatus('');
     if (!username.trim() || !password) {
       setError('Please enter your administrator username and password.');
       return;
@@ -75,10 +80,12 @@ export default function AdminLogin({ onLoginSuccess, sessionNotice }: AdminLogin
     e.preventDefault();
     setResetError('');
     setResetStatus('');
-    if (!resetUsername.trim()) {
+    const cleanUser = resetUsername.trim();
+    if (!cleanUser) {
       setResetError('Enter your administrator username.');
       return;
     }
+    setResetUsername(cleanUser);
 
     setIsSubmitting(true);
     try {
@@ -86,10 +93,15 @@ export default function AdminLogin({ onLoginSuccess, sessionNotice }: AdminLogin
         '/api/admin/auth/forgot-password',
         {
           method: 'POST',
-          body: JSON.stringify({ username: resetUsername.trim() }),
+          body: JSON.stringify({ username: cleanUser }),
         }
       );
       setResetStatus(res.message);
+      setResetCode('');
+      setNewPassword('');
+      setConfirmNewPassword('');
+      setShowNewPassword(false);
+      setShowConfirmPassword(false);
       setMode('reset');
     } catch (err: any) {
       setResetError(err?.message || 'Could not initiate password reset.');
@@ -102,8 +114,18 @@ export default function AdminLogin({ onLoginSuccess, sessionNotice }: AdminLogin
     e.preventDefault();
     setResetError('');
     setResetStatus('');
-    if (!resetCode.trim() || newPassword.length < 8) {
+    const cleanUser = resetUsername.trim();
+    const cleanCode = resetCode.replace(/\s+/g, '').trim();
+    if (!cleanUser) {
+      setResetError('Administrator username is required.');
+      return;
+    }
+    if (!cleanCode || newPassword.length < 8) {
       setResetError('Enter the 6-digit code and a new password of at least 8 characters.');
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setResetError('New password and confirm password do not match.');
       return;
     }
 
@@ -114,17 +136,24 @@ export default function AdminLogin({ onLoginSuccess, sessionNotice }: AdminLogin
         {
           method: 'POST',
           body: JSON.stringify({
-            username: resetUsername.trim(),
-            code: resetCode.trim(),
+            username: cleanUser,
+            code: cleanCode,
             newPassword,
           }),
         }
       );
-      setResetStatus(res.message);
+      setUsername(cleanUser);
+      setPassword('');
       setResetCode('');
       setNewPassword('');
-      setMode('login');
+      setConfirmNewPassword('');
+      setShowPassword(false);
+      setShowNewPassword(false);
+      setShowConfirmPassword(false);
+      setResetSuccessNonce((n) => n + 1);
+      setResetStatus(res.message);
       setError('');
+      setMode('login');
     } catch (err: any) {
       setResetError(err?.message || 'Could not verify reset code.');
     } finally {
@@ -225,7 +254,7 @@ export default function AdminLogin({ onLoginSuccess, sessionNotice }: AdminLogin
             </p>
           </div>
 
-          {sessionNotice && mode === 'login' && (
+          {sessionNotice && mode === 'login' && !resetStatus && (
             <div className="p-3.5 rounded-lg bg-[#FFFBEB] border border-[#FDE68A] text-[#D97706] text-[13px] font-medium flex items-start gap-2.5">
               <AlertCircle className="size-4 shrink-0 mt-0.5" />
               <span>{sessionNotice}</span>
@@ -274,7 +303,9 @@ export default function AdminLogin({ onLoginSuccess, sessionNotice }: AdminLogin
                     type="button"
                     onClick={() => {
                       setMode('forgot');
-                      setResetUsername(username);
+                      setResetUsername((prev) => username.trim() || prev);
+                      setPassword('');
+                      setError('');
                       setResetError('');
                       setResetStatus('');
                     }}
@@ -286,9 +317,11 @@ export default function AdminLogin({ onLoginSuccess, sessionNotice }: AdminLogin
                 <div className="flex items-center h-11 border border-[#E5E5E5] focus-within:border-[#253775] focus-within:ring-4 focus-within:ring-[#253775]/10 rounded-lg bg-[#F5F5F5]/60 px-3.5 transition-all">
                   <Lock className="size-4 text-[#737373] mr-2.5 shrink-0" />
                   <input
+                    key={`admin-password-${resetSuccessNonce}`}
                     id="admin-password"
+                    name="password"
                     type={showPassword ? 'text' : 'password'}
-                    autoComplete="current-password"
+                    autoComplete={resetSuccessNonce > 0 ? 'off' : 'current-password'}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="Enter your password"
@@ -392,12 +425,24 @@ export default function AdminLogin({ onLoginSuccess, sessionNotice }: AdminLogin
                   {resetStatus}
                 </p>
               )}
+              <input
+                type="text"
+                name="username"
+                autoComplete="username"
+                value={resetUsername}
+                readOnly
+                tabIndex={-1}
+                aria-hidden="true"
+                className="sr-only"
+              />
               <div>
                 <label className="block text-[13px] font-medium text-[#20242B] mb-1.5">
                   6-Digit Verification Code
                 </label>
                 <input
                   type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
                   maxLength={8}
                   value={resetCode}
                   onChange={(e) => setResetCode(e.target.value)}
@@ -410,14 +455,51 @@ export default function AdminLogin({ onLoginSuccess, sessionNotice }: AdminLogin
                 <label className="block text-[13px] font-medium text-[#20242B] mb-1.5">
                   New Password (min 8 characters)
                 </label>
-                <input
-                  type="password"
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="Enter strong password"
-                  className="w-full h-11 border border-[#E5E5E5] focus:border-[#253775] rounded-lg bg-[#F5F5F5]/60 px-3.5 text-[14px] outline-none"
-                  required
-                />
+                <div className="flex items-center h-11 border border-[#E5E5E5] focus-within:border-[#253775] focus-within:ring-4 focus-within:ring-[#253775]/10 rounded-lg bg-[#F5F5F5]/60 px-3.5 transition-all">
+                  <Lock className="size-4 text-[#737373] mr-2.5 shrink-0" />
+                  <input
+                    type={showNewPassword ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    placeholder="Enter new password"
+                    className="w-full bg-transparent text-[14px] text-[#20242B] outline-none placeholder:text-[#737373]"
+                    required
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowNewPassword((p) => !p)}
+                    className="text-[#737373] hover:text-[#20242B] ml-2 cursor-pointer"
+                    aria-label={showNewPassword ? 'Hide new password' : 'Show new password'}
+                  >
+                    {showNewPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                  </button>
+                </div>
+              </div>
+              <div>
+                <label className="block text-[13px] font-medium text-[#20242B] mb-1.5">
+                  Confirm New Password
+                </label>
+                <div className="flex items-center h-11 border border-[#E5E5E5] focus-within:border-[#253775] focus-within:ring-4 focus-within:ring-[#253775]/10 rounded-lg bg-[#F5F5F5]/60 px-3.5 transition-all">
+                  <Lock className="size-4 text-[#737373] mr-2.5 shrink-0" />
+                  <input
+                    type={showConfirmPassword ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    value={confirmNewPassword}
+                    onChange={(e) => setConfirmNewPassword(e.target.value)}
+                    placeholder="Re-enter new password"
+                    className="w-full bg-transparent text-[14px] text-[#20242B] outline-none placeholder:text-[#737373]"
+                    required
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowConfirmPassword((p) => !p)}
+                    className="text-[#737373] hover:text-[#20242B] ml-2 cursor-pointer"
+                    aria-label={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
+                  >
+                    {showConfirmPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                  </button>
+                </div>
               </div>
               {resetError && (
                 <p className="text-[13px] text-[#FF0008] bg-[#FFF5F5] border border-[#FF0008]/30 p-3 rounded-lg">
@@ -427,7 +509,7 @@ export default function AdminLogin({ onLoginSuccess, sessionNotice }: AdminLogin
               <button
                 type="submit"
                 disabled={isSubmitting}
-                className="w-full h-11 bg-[#253775] hover:bg-[#1D2B5C] text-[#FFFFFF] text-[14px] font-semibold rounded-lg cursor-pointer"
+                className="w-full h-11 bg-[#253775] hover:bg-[#1D2B5C] disabled:opacity-60 text-[#FFFFFF] text-[14px] font-semibold rounded-lg cursor-pointer"
               >
                 {isSubmitting ? 'Updating...' : 'Reset Password'}
               </button>
@@ -436,6 +518,7 @@ export default function AdminLogin({ onLoginSuccess, sessionNotice }: AdminLogin
                 onClick={() => {
                   setResetStatus('');
                   setResetError('');
+                  setPassword('');
                   setMode('login');
                 }}
                 className="w-full py-2 text-[13px] font-medium text-[#737373] hover:text-[#20242B] cursor-pointer"

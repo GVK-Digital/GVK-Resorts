@@ -144,7 +144,7 @@ export async function loginAdmin(req, res, { username, password }) {
   const adminUsersCol = getAdminUsersCollection();
   const [rateStatus, admin] = await Promise.all([
     checkLoginRateLimit(ip, usernameLower),
-    adminUsersCol.findOne({ usernameLower }),
+    adminUsersCol.findOne({ usernameLower }, { readPreference: 'primary' }),
   ]);
 
   if (rateStatus.blocked) {
@@ -485,13 +485,14 @@ export async function requestPasswordReset(req, { username }) {
     : null;
 
   if (admin) {
-    const resetCode = String(crypto.randomInt(100000, 999999));
+    const resetCode = String(crypto.randomInt(100000, 1000000));
     const resetTokenHash = hashToken(resetCode);
     const resetTokenExpiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
 
     await adminUsersCol.updateOne(
       { adminId: admin.adminId },
-      { $set: { resetTokenHash, resetTokenExpiresAt, updatedAt: new Date().toISOString() } }
+      { $set: { resetTokenHash, resetTokenExpiresAt, updatedAt: new Date().toISOString() } },
+      { writeConcern: { w: 'majority' } }
     );
 
     const recipient = admin.email || getAdminEmail();
@@ -516,13 +517,14 @@ export async function requestPasswordReset(req, { username }) {
 
 export async function confirmPasswordReset(req, { username, code, newPassword }) {
   const cleanUser = sanitizeText(username, 80);
-  const cleanCode = sanitizeText(code, 20);
+  const cleanCode = sanitizeText(code, 20).replace(/\s+/g, '');
+  const rawNewPassword = String(newPassword || '');
   const ip = getClientIp(req);
 
-  if (!cleanUser || !cleanCode || !newPassword) {
+  if (!cleanUser || !cleanCode || !rawNewPassword) {
     return { ok: false, status: 400, error: 'Username, reset code, and new password are required.' };
   }
-  if (String(newPassword).length < 8) {
+  if (rawNewPassword.length < 8) {
     return { ok: false, status: 400, error: 'New password must be at least 8 characters long.' };
   }
 
@@ -532,7 +534,10 @@ export async function confirmPasswordReset(req, { username, code, newPassword })
   }
 
   const adminUsersCol = getAdminUsersCollection();
-  const admin = await adminUsersCol.findOne({ usernameLower: cleanUser.toLowerCase() });
+  const admin = await adminUsersCol.findOne(
+    { usernameLower: cleanUser.toLowerCase() },
+    { readPreference: 'primary' }
+  );
   const nowIso = new Date().toISOString();
 
   if (
@@ -546,24 +551,44 @@ export async function confirmPasswordReset(req, { username, code, newPassword })
     return { ok: false, status: 400, error: 'Invalid or expired password reset code.' };
   }
 
-  const newHash = await hashAdminPassword(String(newPassword));
-  await adminUsersCol.updateOne(
+  const newHash = await hashAdminPassword(rawNewPassword);
+  const updateRes = await adminUsersCol.updateOne(
     { adminId: admin.adminId },
     {
       $set: {
         passwordHash: newHash,
         passwordChangedAt: nowIso,
+        failedLoginAttempts: 0,
+        lockedUntil: null,
         updatedAt: nowIso,
       },
       $unset: { resetTokenHash: '', resetTokenExpiresAt: '' },
-    }
+    },
+    { writeConcern: { w: 'majority' } }
   );
 
-  // Clear all active sessions on password reset
+  if (!updateRes.matchedCount) {
+    return { ok: false, status: 500, error: 'Could not update password in database. Please try again.' };
+  }
+
+  const updatedAdmin = await adminUsersCol.findOne(
+    { adminId: admin.adminId },
+    { readPreference: 'primary', projection: { passwordHash: 1 } }
+  );
+  const verifiedSaved = updatedAdmin?.passwordHash
+    ? await verifyAdminPassword(rawNewPassword, updatedAdmin.passwordHash)
+    : false;
+  if (!verifiedSaved) {
+    return { ok: false, status: 500, error: 'Password update verification failed. Please try again.' };
+  }
+
+  // Clear all active sessions and any lockout counters on password reset
   invalidateAuthCache();
   const sessionsCol = getAdminSessionsCollection();
-  await sessionsCol.deleteMany({ adminId: admin.adminId });
-  await clearLoginAttempts(ip, cleanUser.toLowerCase());
+  await Promise.all([
+    sessionsCol.deleteMany({ adminId: admin.adminId }),
+    clearLoginAttempts(ip, cleanUser.toLowerCase()),
+  ]);
 
   await writeActivityLog({
     action: 'Administrator Password Reset Completed',
@@ -574,5 +599,5 @@ export async function confirmPasswordReset(req, { username, code, newPassword })
     ip,
   });
 
-  return { ok: true, message: 'Password reset successful. Please sign in with your new password.' };
+  return { ok: true, message: 'Password updated successfully. Please sign in with your new password.' };
 }
