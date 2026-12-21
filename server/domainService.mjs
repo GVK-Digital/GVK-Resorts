@@ -447,35 +447,40 @@ export async function releaseBookingDates(bookingRef, adminUsername = 'admin') {
       : { bookingRef };
 
   const matched = await availCol.find(filter).toArray();
-  const releasedDates = [];
+  const candidates = matched.filter((row) => !(row.status === 'blocked' && row.bookingRef !== bookingRef));
+  if (candidates.length === 0) return [];
 
-  for (const row of matched) {
-    if (row.status === 'blocked' && row.bookingRef !== bookingRef) continue;
-    const otherConflicts = await findOverlappingActiveBookings([row.date], bookingRef);
-    if (otherConflicts.length > 0) continue;
+  const conflicts = await findOverlappingActiveBookings(
+    candidates.map((row) => row.date),
+    bookingRef,
+    { includeBookingDetails: false }
+  );
+  const conflictedDates = new Set();
+  for (const c of conflicts) {
+    for (const d of c.dates) conflictedDates.add(d);
+  }
 
-    await availCol.updateOne(
-      { _id: row._id },
-      {
-        $set: {
-          status: 'available',
-          reason: '',
-          note: '',
-          bookingRef: '',
-          holdOrderId: '',
-          holdExpiresAt: '',
-          lockToken: '',
-          updatedBy: adminUsername,
-          updatedAt: nowIso,
-        },
-      }
-    );
-    releasedDates.push(row.date);
-  }
-  if (releasedDates.length > 0) {
-    invalidateAvailabilityCache();
-  }
-  return releasedDates;
+  const releasable = candidates.filter((row) => !conflictedDates.has(row.date));
+  if (releasable.length === 0) return [];
+
+  await availCol.updateMany(
+    { _id: { $in: releasable.map((r) => r._id) } },
+    {
+      $set: {
+        status: 'available',
+        reason: '',
+        note: '',
+        bookingRef: '',
+        holdOrderId: '',
+        holdExpiresAt: '',
+        lockToken: '',
+        updatedBy: adminUsername,
+        updatedAt: nowIso,
+      },
+    }
+  );
+  invalidateAvailabilityCache();
+  return releasable.map((r) => r.date);
 }
 
 /**

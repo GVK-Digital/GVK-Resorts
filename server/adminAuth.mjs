@@ -132,7 +132,7 @@ export async function clearLoginAttempts(ip, usernameLower) {
   await col.deleteMany({ key: { $in: keys } });
 }
 
-export async function loginAdmin(req, res, { username, password }) {
+export async function loginAdmin(req, res, { username, password, onAuthenticated } = {}) {
   const cleanUser = sanitizeText(username, 80);
   const usernameLower = cleanUser.toLowerCase();
   const ip = getClientIp(req);
@@ -225,6 +225,10 @@ export async function loginAdmin(req, res, { username, password }) {
   };
 
   const sessionsCol = getAdminSessionsCollection();
+  const overviewPromise =
+    typeof onAuthenticated === 'function'
+      ? Promise.resolve().then(() => onAuthenticated()).catch(() => null)
+      : Promise.resolve(null);
   const sessionWrite = sessionsCol.insertOne(sessionDoc);
   const sideWrites = Promise.allSettled([
     clearLoginAttempts(ip, usernameLower),
@@ -239,10 +243,13 @@ export async function loginAdmin(req, res, { username, password }) {
     }),
   ]);
 
+  let overview = null;
   if (process.env.VERCEL) {
-    await Promise.all([sessionWrite, sideWrites]);
+    const [, , resolvedOverview] = await Promise.all([sessionWrite, sideWrites, overviewPromise]);
+    overview = resolvedOverview;
   } else {
-    await sessionWrite;
+    const [, resolvedOverview] = await Promise.all([sessionWrite, overviewPromise]);
+    overview = resolvedOverview;
     void sideWrites;
   }
 
@@ -268,6 +275,7 @@ export async function loginAdmin(req, res, { username, password }) {
       role: admin.role || 'admin',
       lastLoginAt: nowIso,
     },
+    ...(overview ? { overview } : {}),
   };
 }
 
@@ -445,23 +453,59 @@ export async function changeAdminPassword(req, auth, { currentPassword, newPassw
   return { ok: true, message: 'Password updated successfully.' };
 }
 
+let cachedResetTransporter = null;
+let cachedResetTransporterKey = '';
+
+function getResetTransporter() {
+  const user = (process.env.EMAIL_USER || '').trim();
+  const rawPass = (process.env.EMAIL_PASS || '').trim();
+  const host = (process.env.SMTP_HOST || '').trim();
+  const port = Number(process.env.SMTP_PORT) || 465;
+  const secure = process.env.SMTP_SECURE !== 'false';
+  const pass = !host ? rawPass.replace(/\s+/g, '') : rawPass;
+  if (!user || !pass) return null;
+
+  const key = `${host}|${port}|${secure}|${user}|${pass}`;
+  if (cachedResetTransporter && cachedResetTransporterKey === key) {
+    return cachedResetTransporter;
+  }
+
+  const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+  const baseCfg = host
+    ? {
+        host,
+        port,
+        secure,
+        connectionTimeout: 8000,
+        greetingTimeout: 6000,
+        socketTimeout: 10000,
+        auth: { user, pass },
+      }
+    : {
+        service: 'gmail',
+        connectionTimeout: 8000,
+        greetingTimeout: 6000,
+        socketTimeout: 10000,
+        auth: { user, pass },
+      };
+
+  cachedResetTransporter = nodemailer.createTransport(
+    isServerless
+      ? baseCfg
+      : { pool: true, maxConnections: 2, maxMessages: 30, ...baseCfg }
+  );
+  cachedResetTransporterKey = key;
+  return cachedResetTransporter;
+}
+
 async function dispatchPasswordResetEmail(toEmail, username, resetCode) {
-  const user = process.env.EMAIL_USER;
-  const pass = process.env.EMAIL_PASS;
+  const user = (process.env.EMAIL_USER || '').trim();
   const targetEmail = toEmail || getAdminEmail();
   if (!targetEmail) return false;
 
-  if (user && pass) {
+  const transporter = getResetTransporter();
+  if (transporter && user) {
     try {
-      const transporter = process.env.SMTP_HOST
-        ? nodemailer.createTransport({
-            host: process.env.SMTP_HOST,
-            port: Number(process.env.SMTP_PORT) || 465,
-            secure: process.env.SMTP_SECURE !== 'false',
-            auth: { user, pass },
-          })
-        : nodemailer.createTransport({ service: 'gmail', auth: { user, pass } });
-
       await transporter.sendMail({
         from: `"GVK Resorts Security" <${user}>`,
         to: targetEmail,
@@ -481,31 +525,31 @@ export async function requestPasswordReset(req, { username }) {
   const ip = getClientIp(req);
   const adminUsersCol = getAdminUsersCollection();
   const admin = cleanUser
-    ? await adminUsersCol.findOne({ usernameLower: cleanUser.toLowerCase() })
+    ? await adminUsersCol.findOne({ usernameLower: cleanUser.toLowerCase() }, { readPreference: 'primary' })
     : null;
 
   if (admin) {
     const resetCode = String(crypto.randomInt(100000, 1000000));
     const resetTokenHash = hashToken(resetCode);
     const resetTokenExpiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
-
-    await adminUsersCol.updateOne(
-      { adminId: admin.adminId },
-      { $set: { resetTokenHash, resetTokenExpiresAt, updatedAt: new Date().toISOString() } },
-      { writeConcern: { w: 'majority' } }
-    );
-
     const recipient = admin.email || getAdminEmail();
-    await dispatchPasswordResetEmail(recipient, admin.username, resetCode);
 
-    await writeActivityLog({
-      action: 'Password Reset Requested',
-      category: 'security',
-      affectedRecord: admin.username,
-      affectedId: admin.adminId,
-      adminUsername: admin.username,
-      ip,
-    });
+    await Promise.all([
+      adminUsersCol.updateOne(
+        { adminId: admin.adminId },
+        { $set: { resetTokenHash, resetTokenExpiresAt, updatedAt: new Date().toISOString() } },
+        { writeConcern: { w: 'majority' } }
+      ),
+      dispatchPasswordResetEmail(recipient, admin.username, resetCode),
+      writeActivityLog({
+        action: 'Password Reset Requested',
+        category: 'security',
+        affectedRecord: admin.username,
+        affectedId: admin.adminId,
+        adminUsername: admin.username,
+        ip,
+      }),
+    ]);
   }
 
   return {
@@ -528,76 +572,74 @@ export async function confirmPasswordReset(req, { username, code, newPassword })
     return { ok: false, status: 400, error: 'New password must be at least 8 characters long.' };
   }
 
-  const rateStatus = await checkLoginRateLimit(ip, cleanUser.toLowerCase());
+  const usernameLower = cleanUser.toLowerCase();
+  const adminUsersCol = getAdminUsersCollection();
+  const [rateStatus, admin] = await Promise.all([
+    checkLoginRateLimit(ip, usernameLower),
+    adminUsersCol.findOne({ usernameLower }, { readPreference: 'primary' }),
+  ]);
   if (rateStatus.blocked) {
     return { ok: false, status: 429, error: rateStatus.error };
   }
 
-  const adminUsersCol = getAdminUsersCollection();
-  const admin = await adminUsersCol.findOne(
-    { usernameLower: cleanUser.toLowerCase() },
-    { readPreference: 'primary' }
-  );
   const nowIso = new Date().toISOString();
+  const expectedTokenHash = hashToken(cleanCode);
 
   if (
     !admin ||
     !admin.resetTokenHash ||
     !admin.resetTokenExpiresAt ||
     admin.resetTokenExpiresAt <= nowIso ||
-    admin.resetTokenHash !== hashToken(cleanCode)
+    admin.resetTokenHash !== expectedTokenHash
   ) {
-    await recordFailedLogin(ip, cleanUser.toLowerCase());
+    const failLog = recordFailedLogin(ip, usernameLower).catch(() => {});
+    if (process.env.VERCEL) await failLog;
     return { ok: false, status: 400, error: 'Invalid or expired password reset code.' };
   }
 
   const newHash = await hashAdminPassword(rawNewPassword);
-  const updateRes = await adminUsersCol.updateOne(
-    { adminId: admin.adminId },
-    {
-      $set: {
-        passwordHash: newHash,
-        passwordChangedAt: nowIso,
-        failedLoginAttempts: 0,
-        lockedUntil: null,
-        updatedAt: nowIso,
+  invalidateAuthCache();
+  const sessionsCol = getAdminSessionsCollection();
+
+  const [updateResult] = await Promise.all([
+    adminUsersCol.findOneAndUpdate(
+      { adminId: admin.adminId, resetTokenHash: expectedTokenHash },
+      {
+        $set: {
+          passwordHash: newHash,
+          passwordChangedAt: nowIso,
+          failedLoginAttempts: 0,
+          lockedUntil: null,
+          updatedAt: nowIso,
+        },
+        $unset: { resetTokenHash: '', resetTokenExpiresAt: '' },
       },
-      $unset: { resetTokenHash: '', resetTokenExpiresAt: '' },
-    },
-    { writeConcern: { w: 'majority' } }
-  );
+      {
+        returnDocument: 'after',
+        readPreference: 'primary',
+        writeConcern: { w: 'majority' },
+        projection: { passwordHash: 1 },
+      }
+    ),
+    sessionsCol.deleteMany({ adminId: admin.adminId }),
+    clearLoginAttempts(ip, usernameLower),
+    writeActivityLog({
+      action: 'Administrator Password Reset Completed',
+      category: 'security',
+      affectedRecord: admin.username,
+      affectedId: admin.adminId,
+      adminUsername: admin.username,
+      ip,
+    }),
+  ]);
 
-  if (!updateRes.matchedCount) {
-    return { ok: false, status: 500, error: 'Could not update password in database. Please try again.' };
-  }
-
-  const updatedAdmin = await adminUsersCol.findOne(
-    { adminId: admin.adminId },
-    { readPreference: 'primary', projection: { passwordHash: 1 } }
-  );
-  const verifiedSaved = updatedAdmin?.passwordHash
-    ? await verifyAdminPassword(rawNewPassword, updatedAdmin.passwordHash)
+  const updatedDoc = updateResult?.value ?? updateResult;
+  const verifiedSaved = updatedDoc?.passwordHash
+    ? await verifyAdminPassword(rawNewPassword, updatedDoc.passwordHash)
     : false;
   if (!verifiedSaved) {
     return { ok: false, status: 500, error: 'Password update verification failed. Please try again.' };
   }
-
-  // Clear all active sessions and any lockout counters on password reset
-  invalidateAuthCache();
-  const sessionsCol = getAdminSessionsCollection();
-  await Promise.all([
-    sessionsCol.deleteMany({ adminId: admin.adminId }),
-    clearLoginAttempts(ip, cleanUser.toLowerCase()),
-  ]);
-
-  await writeActivityLog({
-    action: 'Administrator Password Reset Completed',
-    category: 'security',
-    affectedRecord: admin.username,
-    affectedId: admin.adminId,
-    adminUsername: admin.username,
-    ip,
-  });
 
   return { ok: true, message: 'Password updated successfully. Please sign in with your new password.' };
 }

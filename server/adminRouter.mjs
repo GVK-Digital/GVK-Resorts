@@ -297,21 +297,17 @@ export async function handleAdminApi(req, res, pathname, parsedUrl, parseBody) {
   // Public-facing admin auth endpoints (rate-limited, never leak data)
   if (pathname === '/api/admin/auth/login' && req.method === 'POST') {
     const body = await parseBody(req);
+    const wantsOverview = parsedUrl?.query?.withOverview === '1';
     const result = await loginAdmin(req, res, {
       username: body.username,
       password: body.password,
+      onAuthenticated: wantsOverview ? () => buildOverviewPayload() : undefined,
     });
     if (!result.ok) {
       if (result.retryAfter) {
         res.setHeader('Retry-After', String(result.retryAfter));
       }
       return sendJson(res, result.status || 401, { ok: false, error: result.error });
-    }
-    if (parsedUrl?.query?.withOverview === '1') {
-      const overview = await buildOverviewPayload().catch(() => null);
-      if (overview) {
-        return sendJson(res, 200, { ...result, overview });
-      }
     }
     return sendJson(res, 200, result);
   }
@@ -656,50 +652,61 @@ export async function handleAdminApi(req, res, pathname, parsedUrl, parseBody) {
       throw insertErr;
     }
 
+    const postCreateTasks = [
+      writeActivityLog({
+        action: 'Manual Booking Created',
+        category: 'booking',
+        affectedRecord: `${bookingRef} (${guestName} • ${date})`,
+        affectedId: bookingRef,
+        newValue: { bookingStatus, paymentStatus, amountPaid, totalAmount, date, daysCount },
+        adminUsername: adminName,
+        ip,
+      }),
+    ];
+
     if (amountPaid > 0) {
       const paymentsCol = getPaymentsCollection();
-      await paymentsCol.insertOne({
-        paymentId: `PAY-${crypto.randomBytes(5).toString('hex').toUpperCase()}`,
-        transactionId: txnId,
-        orderId: '',
-        bookingRef,
-        customerId: customer.customerId,
-        amount: amountPaid,
-        type: 'payment',
-        method: paymentMethod,
-        paymentOption,
-        status: 'Completed',
-        note: 'Initial payment recorded with manual booking',
-        recordedBy: adminName,
-        createdAt: nowIso,
-      });
+      postCreateTasks.push(
+        paymentsCol.insertOne({
+          paymentId: `PAY-${crypto.randomBytes(5).toString('hex').toUpperCase()}`,
+          transactionId: txnId,
+          orderId: '',
+          bookingRef,
+          customerId: customer.customerId,
+          amount: amountPaid,
+          type: 'payment',
+          method: paymentMethod,
+          paymentOption,
+          status: 'Completed',
+          note: 'Initial payment recorded with manual booking',
+          recordedBy: adminName,
+          createdAt: nowIso,
+        })
+      );
     }
 
     if (note) {
       const notesCol = getInternalNotesCollection();
-      await notesCol.insertOne({
-        noteId: `NOTE-${crypto.randomBytes(4).toString('hex').toUpperCase()}`,
-        entityType: 'booking',
-        entityId: bookingRef,
-        content: note,
-        authorUsername: adminName,
-        createdAt: nowIso,
-      });
+      postCreateTasks.push(
+        notesCol.insertOne({
+          noteId: `NOTE-${crypto.randomBytes(4).toString('hex').toUpperCase()}`,
+          entityType: 'booking',
+          entityId: bookingRef,
+          content: note,
+          authorUsername: adminName,
+          createdAt: nowIso,
+        })
+      );
     }
 
-    await writeActivityLog({
-      action: 'Manual Booking Created',
-      category: 'booking',
-      affectedRecord: `${bookingRef} (${guestName} • ${date})`,
-      affectedId: bookingRef,
-      newValue: { bookingStatus, paymentStatus, amountPaid, totalAmount, date, daysCount },
-      adminUsername: adminName,
-      ip,
-    });
-
-    await sendBookingEmailAlert({ ...bookingDoc, staffNote: note }).catch((e) =>
+    const emailTask = sendBookingEmailAlert({ ...bookingDoc, staffNote: note }).catch((e) =>
       console.error('[Email Error]', e)
     );
+    if (process.env.VERCEL) {
+      postCreateTasks.push(emailTask);
+    }
+
+    await Promise.all(postCreateTasks);
 
     return sendJson(res, 201, {
       ok: true,
@@ -1073,15 +1080,15 @@ export async function handleAdminApi(req, res, pathname, parsedUrl, parseBody) {
         ? query.month
         : todayIST.slice(0, 7);
 
-    const monthData = await getMonthCalendarData(monthStr, { includeDetails: true });
-
-    // Also include all upcoming blocked or booked rows for quick overview list
     const availCol = getAvailabilityCollection();
-    const upcomingOccupied = await availCol
-      .find({ date: { $gte: todayIST }, status: { $in: ['booked', 'blocked', 'pending'] } })
-      .sort({ date: 1 })
-      .limit(120)
-      .toArray();
+    const [monthData, upcomingOccupied] = await Promise.all([
+      getMonthCalendarData(monthStr, { includeDetails: true }),
+      availCol
+        .find({ date: { $gte: todayIST }, status: { $in: ['booked', 'blocked', 'pending'] } })
+        .sort({ date: 1 })
+        .limit(120)
+        .toArray(),
+    ]);
 
     return sendJson(res, 200, {
       ok: true,
@@ -1159,40 +1166,41 @@ export async function handleAdminApi(req, res, pathname, parsedUrl, parseBody) {
         });
       }
 
-      await availCol.bulkWrite(
-        dates.map((d) => ({
-          updateOne: {
-            filter: { date: d },
-            update: {
-              $set: {
-                date: d,
-                status: 'available',
-                reason: '',
-                note: '',
-                bookingRef: '',
-                holdOrderId: '',
-                holdExpiresAt: '',
-                lockToken: '',
-                updatedBy: adminName,
-                updatedAt: nowIso,
+      await Promise.all([
+        availCol.bulkWrite(
+          dates.map((d) => ({
+            updateOne: {
+              filter: { date: d },
+              update: {
+                $set: {
+                  date: d,
+                  status: 'available',
+                  reason: '',
+                  note: '',
+                  bookingRef: '',
+                  holdOrderId: '',
+                  holdExpiresAt: '',
+                  lockToken: '',
+                  updatedBy: adminName,
+                  updatedAt: nowIso,
+                },
               },
+              upsert: true,
             },
-            upsert: true,
-          },
-        }))
-      );
+          }))
+        ),
+        writeActivityLog({
+          action: dates.length > 1 ? 'Multiple Dates Restored to Available' : 'Date Marked Available',
+          category: 'availability',
+          affectedRecord: dates.length > 1 ? `${dates[0]} → ${dates[dates.length - 1]} (${dates.length} days)` : dates[0],
+          affectedId: dates[0],
+          previousValue: prevRows.map((r) => ({ date: r.date, status: r.status, reason: r.reason })),
+          newValue: { status: 'available', dates },
+          adminUsername: adminName,
+          ip,
+        }),
+      ]);
       invalidateAvailabilityCache();
-
-      await writeActivityLog({
-        action: dates.length > 1 ? 'Multiple Dates Restored to Available' : 'Date Marked Available',
-        category: 'availability',
-        affectedRecord: dates.length > 1 ? `${dates[0]} → ${dates[dates.length - 1]} (${dates.length} days)` : dates[0],
-        affectedId: dates[0],
-        previousValue: prevRows.map((r) => ({ date: r.date, status: r.status, reason: r.reason })),
-        newValue: { status: 'available', dates },
-        adminUsername: adminName,
-        ip,
-      });
 
       return sendJson(res, 200, {
         ok: true,
@@ -1220,40 +1228,41 @@ export async function handleAdminApi(req, res, pathname, parsedUrl, parseBody) {
         });
       }
 
-      await availCol.bulkWrite(
-        dates.map((d) => ({
-          updateOne: {
-            filter: { date: d },
-            update: {
-              $set: {
-                date: d,
-                status: 'blocked',
-                reason,
-                note,
-                bookingRef: '',
-                holdOrderId: '',
-                holdExpiresAt: '',
-                lockToken: '',
-                updatedBy: adminName,
-                updatedAt: nowIso,
+      await Promise.all([
+        availCol.bulkWrite(
+          dates.map((d) => ({
+            updateOne: {
+              filter: { date: d },
+              update: {
+                $set: {
+                  date: d,
+                  status: 'blocked',
+                  reason,
+                  note,
+                  bookingRef: '',
+                  holdOrderId: '',
+                  holdExpiresAt: '',
+                  lockToken: '',
+                  updatedBy: adminName,
+                  updatedAt: nowIso,
+                },
               },
+              upsert: true,
             },
-            upsert: true,
-          },
-        }))
-      );
+          }))
+        ),
+        writeActivityLog({
+          action: dates.length > 1 ? 'Date Range Blocked' : 'Date Marked Unavailable',
+          category: 'availability',
+          affectedRecord: dates.length > 1 ? `${dates[0]} → ${dates[dates.length - 1]} (${dates.length} days)` : dates[0],
+          affectedId: dates[0],
+          previousValue: prevRows.map((r) => ({ date: r.date, status: r.status })),
+          newValue: { status: 'blocked', reason, note, dates },
+          adminUsername: adminName,
+          ip,
+        }),
+      ]);
       invalidateAvailabilityCache();
-
-      await writeActivityLog({
-        action: dates.length > 1 ? 'Date Range Blocked' : 'Date Marked Unavailable',
-        category: 'availability',
-        affectedRecord: dates.length > 1 ? `${dates[0]} → ${dates[dates.length - 1]} (${dates.length} days)` : dates[0],
-        affectedId: dates[0],
-        previousValue: prevRows.map((r) => ({ date: r.date, status: r.status })),
-        newValue: { status: 'blocked', reason, note, dates },
-        adminUsername: adminName,
-        ip,
-      });
 
       return sendJson(res, 200, {
         ok: true,
@@ -1434,25 +1443,26 @@ export async function handleAdminApi(req, res, pathname, parsedUrl, parseBody) {
     }
 
     if (req.method === 'DELETE') {
-      await enquiriesCol.deleteOne({ _id: existing._id });
       const notesCol = getInternalNotesCollection();
-      await notesCol.deleteMany({ entityType: 'enquiry', entityId: ref });
-
-      await writeActivityLog({
-        action: 'Enquiry Deleted',
-        category: 'enquiry',
-        affectedRecord: `${ref} (${existing.fullName})`,
-        affectedId: ref,
-        previousValue: {
-          fullName: existing.fullName,
-          phone: existing.phone,
-          email: existing.email,
-          status: existing.status,
-          message: existing.message,
-        },
-        adminUsername: adminName,
-        ip,
-      });
+      await Promise.all([
+        enquiriesCol.deleteOne({ _id: existing._id }),
+        notesCol.deleteMany({ entityType: 'enquiry', entityId: ref }),
+        writeActivityLog({
+          action: 'Enquiry Deleted',
+          category: 'enquiry',
+          affectedRecord: `${ref} (${existing.fullName})`,
+          affectedId: ref,
+          previousValue: {
+            fullName: existing.fullName,
+            phone: existing.phone,
+            email: existing.email,
+            status: existing.status,
+            message: existing.message,
+          },
+          adminUsername: adminName,
+          ip,
+        }),
+      ]);
 
       return sendJson(res, 200, { ok: true, deletedId: ref });
     }
@@ -1869,28 +1879,28 @@ export async function handleAdminApi(req, res, pathname, parsedUrl, parseBody) {
         patch.alertEmail = cleanEmail;
       }
 
-      await settingsCol.updateOne({ key: 'default' }, { $set: patch }, { upsert: true });
-      invalidateEmailConfigCache();
-      await writeActivityLog({
-        action: 'Resort Settings Updated',
-        category: 'settings',
-        affectedRecord: 'default',
-        previousValue: prev
-          ? {
-              resortName: prev.resortName || 'GVK Resorts',
-              emailAlertsEnabled: prev.emailAlertsEnabled,
-              alertEmail: prev.alertEmail || '',
-            }
-          : null,
-        newValue: patch,
-        adminUsername: adminName,
-        ip,
-      });
-
-      const [updated, emailConfig] = await Promise.all([
-        settingsCol.findOne({ key: 'default' }),
-        resolveEmailConfig(),
+      await Promise.all([
+        settingsCol.updateOne({ key: 'default' }, { $set: patch }, { upsert: true }),
+        writeActivityLog({
+          action: 'Resort Settings Updated',
+          category: 'settings',
+          affectedRecord: 'default',
+          previousValue: prev
+            ? {
+                resortName: prev.resortName || 'GVK Resorts',
+                emailAlertsEnabled: prev.emailAlertsEnabled,
+                alertEmail: prev.alertEmail || '',
+              }
+            : null,
+          newValue: patch,
+          adminUsername: adminName,
+          ip,
+        }),
       ]);
+      invalidateEmailConfigCache();
+
+      const updated = { ...(prev || { key: 'default', resortName: 'GVK Resorts', timezone: 'Asia/Kolkata' }), ...patch };
+      const emailConfig = await resolveEmailConfig();
       return sendJson(res, 200, { ok: true, settings: updated, emailConfig });
     }
   }

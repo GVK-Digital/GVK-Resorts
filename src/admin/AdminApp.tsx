@@ -414,8 +414,10 @@ export default function AdminApp() {
 
   const handleLocalDataChanged = useCallback(() => {
     void fetchOverview(true);
-    void prefetchAdminWorkspace();
-    void checkForLiveUpdates({ skipSectionTrigger: true });
+    window.setTimeout(() => {
+      void prefetchAdminWorkspace({ skipOverview: true });
+      void checkForLiveUpdates({ skipSectionTrigger: true });
+    }, 120);
   }, [fetchOverview, checkForLiveUpdates]);
 
   const handleManualRefresh = useCallback(async () => {
