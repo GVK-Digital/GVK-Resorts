@@ -21,6 +21,7 @@ export default defineConfig(({ mode }) => {
     plugins: [
       react(),
       tailwindcss(),
+      adminPwaPlugin(),
       gvkBackendPlugin(),
       figmaSiteConfiguration(siteConfiguration),
       figmaErrorOverlayReplay(),
@@ -77,6 +78,173 @@ type FigmaSiteConfiguration = {
   }
   accessibility?: {
     addBypassLinks?: boolean
+  }
+}
+
+function resolveAdminBasePath(): string {
+  const raw = (process.env.VITE_ADMIN_PATH || '').trim()
+  const normalized = raw ? `/${raw.replace(/^\/+|\/+$/g, '')}` : '/gvk-portal-9x4m2k'
+  return normalized === '/' || normalized === '/admin' ? '/gvk-portal-9x4m2k' : normalized
+}
+
+function buildAdminManifestJson(adminBasePath: string): string {
+  return JSON.stringify(
+    {
+      id: adminBasePath,
+      name: 'GVK Resorts Admin',
+      short_name: 'GVK Resorts Admin',
+      description:
+        'GVK Resorts hospitality control console for bookings, live availability, enquiries, and guest records.',
+      start_url: adminBasePath,
+      scope: adminBasePath,
+      display: 'standalone',
+      orientation: 'any',
+      background_color: '#ffffff',
+      theme_color: '#253775',
+      categories: ['business', 'productivity'],
+      icons: [
+        {
+          src: '/admin-pwa/icon-192.png',
+          sizes: '192x192',
+          type: 'image/png',
+          purpose: 'any',
+        },
+        {
+          src: '/admin-pwa/icon-512.png',
+          sizes: '512x512',
+          type: 'image/png',
+          purpose: 'any',
+        },
+        {
+          src: '/admin-pwa/icon-maskable-512.png',
+          sizes: '512x512',
+          type: 'image/png',
+          purpose: 'maskable',
+        },
+      ],
+    },
+    null,
+    2
+  )
+}
+
+function buildAdminServiceWorkerSource(adminBasePath: string): string {
+  return `const CACHE_NAME = 'gvk-admin-pwa-v1';
+const ADMIN_BASE = ${JSON.stringify(adminBasePath)};
+const PRECACHE_URLS = [
+  ADMIN_BASE,
+  '/admin-pwa/icon-192.png',
+  '/admin-pwa/icon-512.png',
+  '/admin-pwa/apple-touch-icon.png',
+];
+
+self.addEventListener('install', (event) => {
+  event.waitUntil(
+    caches
+      .open(CACHE_NAME)
+      .then((cache) => cache.addAll(PRECACHE_URLS).catch(() => {}))
+      .then(() => self.skipWaiting())
+  );
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    caches
+      .keys()
+      .then((keys) =>
+        Promise.all(
+          keys
+            .filter((k) => k.startsWith('gvk-admin-pwa-') && k !== CACHE_NAME)
+            .map((k) => caches.delete(k))
+        )
+      )
+      .then(() => self.clients.claim())
+  );
+});
+
+self.addEventListener('fetch', (event) => {
+  const req = event.request;
+  if (req.method !== 'GET') return;
+
+  const url = new URL(req.url);
+  if (url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith('/api/')) return;
+
+  if (req.mode === 'navigate' && (url.pathname === ADMIN_BASE || url.pathname.startsWith(ADMIN_BASE + '/'))) {
+    event.respondWith(
+      fetch(req)
+        .then((res) => {
+          if (res && res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(ADMIN_BASE, copy)).catch(() => {});
+          }
+          return res;
+        })
+        .catch(() => caches.match(ADMIN_BASE).then((cached) => cached || caches.match('/index.html')))
+    );
+    return;
+  }
+
+  if (url.pathname.startsWith('/admin-pwa/')) {
+    event.respondWith(
+      caches.match(req).then((cached) => {
+        if (cached) return cached;
+        return fetch(req).then((res) => {
+          if (res && res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy)).catch(() => {});
+          }
+          return res;
+        });
+      })
+    );
+  }
+});
+`
+}
+
+/** Serves and emits the Admin-only PWA manifest and service worker under the private admin slug */
+function adminPwaPlugin(): Plugin {
+  const adminBasePath = resolveAdminBasePath()
+  const manifestUrlPath = `${adminBasePath}-manifest.webmanifest`
+  const swUrlPath = `${adminBasePath}-sw.js`
+  const manifestBody = buildAdminManifestJson(adminBasePath)
+  const swBody = buildAdminServiceWorkerSource(adminBasePath)
+
+  return {
+    name: 'gvk-admin-pwa',
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const cleanUrl = (req.url || '').split('?')[0]
+        if (cleanUrl === manifestUrlPath) {
+          res.statusCode = 200
+          res.setHeader('Content-Type', 'application/manifest+json; charset=UTF-8')
+          res.setHeader('Cache-Control', 'no-cache')
+          res.end(manifestBody)
+          return
+        }
+        if (cleanUrl === swUrlPath) {
+          res.statusCode = 200
+          res.setHeader('Content-Type', 'application/javascript; charset=UTF-8')
+          res.setHeader('Cache-Control', 'no-cache')
+          res.end(swBody)
+          return
+        }
+        next()
+      })
+    },
+    generateBundle() {
+      this.emitFile({
+        type: 'asset',
+        fileName: manifestUrlPath.slice(1),
+        source: manifestBody,
+      })
+      this.emitFile({
+        type: 'asset',
+        fileName: swUrlPath.slice(1),
+        source: swBody,
+      })
+    },
   }
 }
 

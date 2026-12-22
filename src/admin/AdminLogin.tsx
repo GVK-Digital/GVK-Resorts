@@ -11,8 +11,10 @@ import {
   CalendarCheck,
   CalendarDays,
   MessageSquare,
+  Download,
 } from 'lucide-react';
 import { adminFetch, setAdminCsrfToken, setCachedAdminData } from './api';
+import { useAdminPwaInstall } from './adminPwa';
 import type { AdminUser, OverviewPayload } from './types';
 
 interface AdminLoginProps {
@@ -52,6 +54,7 @@ export default function AdminLogin({ onLoginSuccess, sessionNotice }: AdminLogin
   const [resetSuccessNonce, setResetSuccessNonce] = useState(0);
   const [resetStatus, setResetStatus] = useState('');
   const [resetError, setResetError] = useState('');
+  const { canInstall, promptInstall } = useAdminPwaInstall();
 
   useEffect(() => {
     warmAuthBackend();
@@ -382,7 +385,20 @@ export default function AdminLogin({ onLoginSuccess, sessionNotice }: AdminLogin
                   <ArrowLeft className="size-3.5" />
                   <span>Return to Public Website</span>
                 </a>
-                <span className="text-[12px] text-[#737373]">Protected Session</span>
+                {canInstall ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void promptInstall();
+                    }}
+                    className="inline-flex items-center gap-1 text-[12px] font-semibold text-[#253775] hover:underline cursor-pointer"
+                  >
+                    <Download className="size-3.5" />
+                    <span>Install App</span>
+                  </button>
+                ) : (
+                  <span className="text-[12px] text-[#737373]">Protected Session</span>
+                )}
               </div>
             </form>
           )}

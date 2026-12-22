@@ -13,7 +13,9 @@ import {
   X,
   RefreshCw,
   ArrowLeft,
+  Download,
 } from 'lucide-react';
+import { useAdminPwaInstall } from './adminPwa';
 import {
   ADMIN_SYNC_CHANNEL,
   ADMIN_SYNC_STORAGE_KEY,
@@ -168,6 +170,7 @@ export default function AdminApp() {
   );
   const [overviewLoading, setOverviewLoading] = useState(false);
   const [isManualRefreshing, setIsManualRefreshing] = useState(false);
+  const { canInstall, promptInstall } = useAdminPwaInstall();
   const [newEnquiryCount, setNewEnquiryCount] = useState(0);
   const [enquiryRefreshTrigger, setEnquiryRefreshTrigger] = useState(0);
   const [targetBookingRef, setTargetBookingRef] = useState('');
@@ -772,6 +775,21 @@ export default function AdminApp() {
               <span className="w-1.5 h-1.5 rounded-full bg-[#16A34A]" />
               Asia/Kolkata (IST)
             </span>
+
+            {canInstall && (
+              <button
+                type="button"
+                onClick={() => {
+                  void promptInstall();
+                }}
+                className="h-9 inline-flex items-center gap-1.5 px-3 bg-[#253775] hover:bg-[#1D2B5C] text-[#FFFFFF] rounded-lg text-[13px] font-medium cursor-pointer transition-colors shrink-0"
+                title="Install GVK Resorts Admin app"
+                aria-label="Install GVK Resorts Admin app"
+              >
+                <Download className="size-3.5" />
+                <span>Install App</span>
+              </button>
+            )}
 
             <button
               type="button"

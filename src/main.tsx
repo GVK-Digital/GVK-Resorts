@@ -11,6 +11,7 @@ import FaqsPoliciesPage from "./FaqsPoliciesPage"
 import BookingPage from "./BookingPage"
 import FloatingContact from "./FloatingContact"
 import { isAdminRoutePath } from "./admin/adminRoute"
+import { initAdminPwa } from "./admin/adminPwa"
 import { preloadInitialAdminSession } from "./admin/api"
 import "./index.css"
 import { initSmoothScroll, instantScrollToTop, scrollToHashTarget } from "./smoothScroll"
@@ -178,6 +179,7 @@ function applyRouteBodyClasses(meta: RouteMeta) {
 
 let currentRouteMeta = getRouteMeta(window.location.pathname)
 if (currentRouteMeta.isAdminRoute) {
+  initAdminPwa()
   void loadAdminApp()
   void preloadInitialAdminSession()
 } else {
