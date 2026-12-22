@@ -99,8 +99,25 @@ export function initAdminPwa(): void {
   });
 
   if ('serviceWorker' in navigator) {
+    const hadController = Boolean(navigator.serviceWorker.controller);
+    let reloading = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (hadController && !reloading) {
+        reloading = true;
+        window.location.reload();
+      }
+    });
+
     void navigator.serviceWorker
-      .register(`${ADMIN_BASE_PATH}-sw.js`, { scope: ADMIN_BASE_PATH })
+      .register(`${ADMIN_BASE_PATH}-sw.js`, { scope: ADMIN_BASE_PATH, updateViaCache: 'none' })
+      .then((reg) => {
+        void reg.update().catch(() => {});
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible') {
+            void reg.update().catch(() => {});
+          }
+        });
+      })
       .catch(() => {});
   }
 }

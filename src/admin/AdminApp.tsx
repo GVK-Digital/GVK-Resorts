@@ -23,6 +23,7 @@ import {
   clearAdminCache,
   consumeInitialAdminSession,
   getCachedAdminData,
+  hasActiveAdminMutation,
   prefetchAdminWorkspace,
   setAdminCsrfToken,
   setCachedAdminData,
@@ -382,7 +383,7 @@ export default function AdminApp() {
     async ({ forceRefresh = false, skipSectionTrigger = false } = {}) => {
       if (!admin) return;
       if (!forceRefresh && document.visibilityState !== 'visible') return;
-      if (syncCheckInFlightRef.current) return;
+      if (syncCheckInFlightRef.current || hasActiveAdminMutation()) return;
 
       syncCheckInFlightRef.current = true;
       try {

@@ -21,6 +21,7 @@ import {
   ENQUIRY_TYPES,
   acquireAtomicDateLocks,
   checkDateRangeAvailability,
+  getAvailabilityStamp,
   getClientIp,
   getMonthCalendarData,
   releaseAtomicDateLocks,
@@ -465,16 +466,38 @@ export async function handleApiRequest(req, res, next) {
 
     // 1b. Live Resort Availability Check: GET /api/availability
     if (pathname === '/api/availability' && req.method === 'GET') {
-      const { date, daysCount, month } = parsedUrl.query || {};
-      if (month && /^\d{4}-\d{2}$/.test(String(month))) {
-        const calendar = await getMonthCalendarData(String(month), { includeDetails: false });
+      const { date, daysCount, month, stamp, fresh, live } = parsedUrl.query || {};
+      const bypassCache = fresh === '1' || fresh === 'true' || live === '1' || live === 'true';
+
+      if (stamp === '1' || stamp === 'true') {
+        const monthStr = month && /^\d{4}-\d{2}$/.test(String(month)) ? String(month) : '';
+        const digest = await getAvailabilityStamp(monthStr);
         return sendJson(res, 200, {
           ok: true,
+          stamp: digest,
+          month: monthStr || undefined,
+        });
+      }
+
+      if (month && /^\d{4}-\d{2}$/.test(String(month))) {
+        const monthStr = String(month);
+        const [calendar, currentStamp] = await Promise.all([
+          getMonthCalendarData(monthStr, {
+            includeDetails: false,
+            bypassCache,
+          }),
+          getAvailabilityStamp(monthStr),
+        ]);
+        return sendJson(res, 200, {
+          ok: true,
+          stamp: currentStamp,
           ...calendar,
         });
       }
       if (date) {
-        const result = await checkDateRangeAvailability(String(date), Number(daysCount) || 1);
+        const result = await checkDateRangeAvailability(String(date), Number(daysCount) || 1, {
+          bypassCache,
+        });
         return sendJson(res, 200, {
           ok: true,
           ...result,
@@ -482,7 +505,7 @@ export async function handleApiRequest(req, res, next) {
       }
       return sendJson(res, 400, {
         ok: false,
-        error: 'Provide either ?date=YYYY-MM-DD&daysCount=1 or ?month=YYYY-MM',
+        error: 'Provide either ?date=YYYY-MM-DD&daysCount=1, ?month=YYYY-MM, or ?stamp=1',
       });
     }
 

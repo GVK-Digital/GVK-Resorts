@@ -1187,7 +1187,8 @@ export async function handleAdminApi(req, res, pathname, parsedUrl, parseBody) {
               },
               upsert: true,
             },
-          }))
+          })),
+          { writeConcern: { w: 'majority' } }
         ),
         writeActivityLog({
           action: dates.length > 1 ? 'Multiple Dates Restored to Available' : 'Date Marked Available',
@@ -1249,7 +1250,8 @@ export async function handleAdminApi(req, res, pathname, parsedUrl, parseBody) {
               },
               upsert: true,
             },
-          }))
+          })),
+          { writeConcern: { w: 'majority' } }
         ),
         writeActivityLog({
           action: dates.length > 1 ? 'Date Range Blocked' : 'Date Marked Unavailable',

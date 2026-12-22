@@ -541,6 +541,9 @@ export default function BookingPage() {
   const [confirmedBookingData, setConfirmedBookingData] = useState<any>(null);
   const [bookingWhatsAppUrl, setBookingWhatsAppUrl] = useState<string>("");
   const [availabilityRefreshKey, setAvailabilityRefreshKey] = useState(0);
+  const calendarMonthKeyRef = useRef<string>("");
+  const lastAvailabilityStampRef = useRef<{ monthKey: string; stamp: string } | null>(null);
+  const handledRangeRefreshKeyRef = useRef<number>(0);
 
   // Live Payment Gateway Integration States
   const [activeOrderId, setActiveOrderId] = useState<string>("");
@@ -1409,38 +1412,121 @@ Thank you for choosing GVK Resorts! We look forward to hosting you.`;
     throw lastErr || new Error("Could not verify availability.");
   };
 
-  // Re-sync live availability silently when returning to /booking tab without interrupting active checks
+  calendarMonthKeyRef.current = `${calendarView.year}-${String(calendarView.month + 1).padStart(2, "0")}`;
+
+  // Live availability auto-sync: instant cross-tab broadcast + lightweight background stamp poll (2.5s)
   useEffect(() => {
-    const syncAvailability = () => {
-      if (isCheckingAvailRef.current) return;
-      const lastAt = lastVerifiedAvailRef.current?.at || 0;
-      if (Date.now() - lastAt < 8000) return;
+    let disposed = false;
+    let stampInFlight = false;
+    let lastForcedAt = 0;
+
+    const triggerLiveRefresh = (forceResetStamp = false) => {
+      if (disposed) return;
+      if (forceResetStamp) {
+        lastAvailabilityStampRef.current = null;
+      }
+      const now = Date.now();
+      if (!forceResetStamp && now - lastForcedAt < 800) return;
+      lastForcedAt = now;
       setAvailabilityRefreshKey((k) => k + 1);
     };
-    const onVisibility = () => {
-      if (document.visibilityState === "visible") syncAvailability();
+
+    const pollAvailabilityStamp = async () => {
+      if (disposed || stampInFlight) return;
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+      const monthKey = calendarMonthKeyRef.current;
+      if (!monthKey) return;
+
+      stampInFlight = true;
+      try {
+        const data = await fetchAvailabilityJson(
+          `/api/availability?stamp=1&month=${encodeURIComponent(monthKey)}`,
+          { timeoutMs: 8000, retries: 0 }
+        );
+        if (disposed || !data?.ok || !data?.stamp) return;
+
+        const prev = lastAvailabilityStampRef.current;
+        if (!prev || prev.monthKey !== monthKey) {
+          lastAvailabilityStampRef.current = { monthKey, stamp: data.stamp };
+          return;
+        }
+        if (prev.stamp !== data.stamp) {
+          lastAvailabilityStampRef.current = { monthKey, stamp: data.stamp };
+          triggerLiveRefresh(false);
+        }
+      } catch {
+        // Silent retry on next poll interval
+      } finally {
+        stampInFlight = false;
+      }
     };
-    window.addEventListener("focus", syncAvailability);
+
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void pollAvailabilityStamp();
+      }
+    };
+    const onFocusOrOnline = () => {
+      void pollAvailabilityStamp();
+    };
+
+    let channel: BroadcastChannel | null = null;
+    try {
+      if (typeof BroadcastChannel !== "undefined") {
+        channel = new BroadcastChannel("gvk_admin_sync");
+        channel.onmessage = () => triggerLiveRefresh(true);
+      }
+    } catch {
+      // Ignore if BroadcastChannel is unavailable
+    }
+
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === "gvk_admin_sync_ts") {
+        triggerLiveRefresh(true);
+      }
+    };
+
+    window.addEventListener("focus", onFocusOrOnline);
+    window.addEventListener("online", onFocusOrOnline);
+    window.addEventListener("storage", onStorage);
     document.addEventListener("visibilitychange", onVisibility);
+    const pollTimer = window.setInterval(() => {
+      void pollAvailabilityStamp();
+    }, 2500);
+
     return () => {
-      window.removeEventListener("focus", syncAvailability);
+      disposed = true;
+      window.clearInterval(pollTimer);
+      window.removeEventListener("focus", onFocusOrOnline);
+      window.removeEventListener("online", onFocusOrOnline);
+      window.removeEventListener("storage", onStorage);
       document.removeEventListener("visibilitychange", onVisibility);
+      if (channel) {
+        try {
+          channel.close();
+        } catch {
+          // Ignore close error
+        }
+      }
     };
   }, []);
 
-  // Fetch monthly calendar availability from backend whenever visible month changes
+  // Fetch monthly calendar availability from backend whenever visible month changes or live sync triggers
   useEffect(() => {
     const monthKey = `${calendarView.year}-${String(calendarView.month + 1).padStart(2, "0")}`;
     let cancelled = false;
     const controller = new AbortController();
 
-    fetchAvailabilityJson(`/api/availability?month=${encodeURIComponent(monthKey)}`, {
+    fetchAvailabilityJson(`/api/availability?month=${encodeURIComponent(monthKey)}&fresh=1`, {
       timeoutMs: 15000,
       retries: 1,
       externalSignal: controller.signal,
     })
       .then((data) => {
         if (!cancelled && data.ok && Array.isArray(data.days)) {
+          if (typeof data.stamp === "string" && data.stamp) {
+            lastAvailabilityStampRef.current = { monthKey, stamp: data.stamp };
+          }
           const mergedNext: Record<string, { available: boolean; state: string; reason?: string }> = {
             ...monthAvailabilityMapRef.current,
           };
@@ -1486,6 +1572,9 @@ Thank you for choosing GVK Resorts! We look forward to hosting you.`;
 
   // Check exact date range availability: instant via cached month map, plus deduplicated live server sync
   useEffect(() => {
+    const refreshTriggered = handledRangeRefreshKeyRef.current !== availabilityRefreshKey;
+    handledRangeRefreshKeyRef.current = availabilityRefreshKey;
+
     if (!selectedDate) {
       setLiveDateAvailable(null);
       setUnavailableDatesList([]);
@@ -1506,8 +1595,9 @@ Thank you for choosing GVK Resorts! We look forward to hosting you.`;
       setIsCheckingAvailability(true);
     }
 
-    // If month calendar just verified this exact range in the last 3s, skip redundant call
+    // If month calendar just verified this exact range in the last 3s (and no live refresh occurred), skip redundant call
     if (
+      !refreshTriggered &&
       instant.allKnown &&
       lastVerifiedAvailRef.current?.key === verKey &&
       Date.now() - lastVerifiedAvailRef.current.at < 3000
@@ -1517,11 +1607,11 @@ Thank you for choosing GVK Resorts! We look forward to hosting you.`;
 
     let cancelled = false;
     const promise = (
-      inFlightDateCheckRef.current?.key === verKey
+      !refreshTriggered && inFlightDateCheckRef.current?.key === verKey
         ? inFlightDateCheckRef.current.promise
         : (() => {
             const p = fetchAvailabilityJson(
-              `/api/availability?date=${encodeURIComponent(selectedDate)}&daysCount=${daysCount}`,
+              `/api/availability?date=${encodeURIComponent(selectedDate)}&daysCount=${daysCount}&fresh=1`,
               { timeoutMs: 15000, retries: 1 }
             ).then((data) => ({
               ok: Boolean(data.ok),

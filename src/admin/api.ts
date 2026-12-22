@@ -24,6 +24,12 @@ export function notifyAdminDataUpdated(source = 'app') {
 
 const adminGetCache = new Map<string, any>();
 const inFlightGets = new Map<string, Promise<any>>();
+let mutationEpoch = 0;
+let activeMutations = 0;
+
+export function hasActiveAdminMutation(): boolean {
+  return activeMutations > 0;
+}
 
 export const SESSION_WITH_OVERVIEW_PATH = '/api/admin/auth/session?withOverview=1';
 
@@ -107,6 +113,7 @@ export async function adminFetch<T = any>(
   options: RequestInit = {}
 ): Promise<T> {
   const method = (options.method || 'GET').toUpperCase();
+  const isDataMutation = method !== 'GET' && method !== 'HEAD' && !path.includes('/auth/');
 
   if (method === 'GET' && inFlightGets.has(path)) {
     return inFlightGets.get(path) as Promise<T>;
@@ -121,35 +128,52 @@ export async function adminFetch<T = any>(
     headers['X-CSRF-Token'] = csrfTokenMemory;
   }
 
+  const startedEpoch = mutationEpoch;
+  if (isDataMutation) {
+    mutationEpoch += 1;
+    activeMutations += 1;
+    inFlightGets.clear();
+  }
+
   const runRequest = async (): Promise<T> => {
-    const res = await fetch(path, {
-      ...options,
-      credentials: 'include',
-      cache: 'no-store',
-      headers,
-    });
+    try {
+      const res = await fetch(path, {
+        ...options,
+        credentials: 'include',
+        cache: 'no-store',
+        headers,
+      });
 
-    const data = await res.json().catch(() => ({ ok: false, error: 'Unexpected server response.' }));
+      const data = await res.json().catch(() => ({ ok: false, error: 'Unexpected server response.' }));
 
-    if (res.status === 401) {
-      csrfTokenMemory = '';
-      clearAdminCache();
-      if (onUnauthorizedCallback && !path.includes('/auth/login')) {
-        onUnauthorizedCallback();
+      if (res.status === 401) {
+        csrfTokenMemory = '';
+        clearAdminCache();
+        if (onUnauthorizedCallback && !path.includes('/auth/login')) {
+          onUnauthorizedCallback();
+        }
+      }
+
+      if (!res.ok || data.ok === false) {
+        throw new Error(data.error || `Request failed (${res.status})`);
+      }
+
+      if (method === 'GET') {
+        if (mutationEpoch === startedEpoch && activeMutations === 0) {
+          adminGetCache.set(path, data);
+        }
+      } else if (isDataMutation) {
+        mutationEpoch += 1;
+        inFlightGets.clear();
+        notifyAdminDataUpdated('admin');
+      }
+
+      return data as T;
+    } finally {
+      if (isDataMutation) {
+        activeMutations = Math.max(0, activeMutations - 1);
       }
     }
-
-    if (!res.ok || data.ok === false) {
-      throw new Error(data.error || `Request failed (${res.status})`);
-    }
-
-    if (method === 'GET') {
-      adminGetCache.set(path, data);
-    } else if (method !== 'HEAD' && !path.includes('/auth/')) {
-      notifyAdminDataUpdated('admin');
-    }
-
-    return data as T;
   };
 
   const promise = runRequest();

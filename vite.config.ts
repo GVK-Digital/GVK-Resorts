@@ -128,8 +128,8 @@ function buildAdminManifestJson(adminBasePath: string): string {
   )
 }
 
-function buildAdminServiceWorkerSource(adminBasePath: string): string {
-  return `const CACHE_NAME = 'gvk-admin-pwa-v1';
+function buildAdminServiceWorkerSource(adminBasePath: string, buildVersion: string): string {
+  return `const CACHE_NAME = 'gvk-admin-pwa-${buildVersion}';
 const ADMIN_BASE = ${JSON.stringify(adminBasePath)};
 const PRECACHE_URLS = [
   ADMIN_BASE,
@@ -172,7 +172,7 @@ self.addEventListener('fetch', (event) => {
 
   if (req.mode === 'navigate' && (url.pathname === ADMIN_BASE || url.pathname.startsWith(ADMIN_BASE + '/'))) {
     event.respondWith(
-      fetch(req)
+      fetch(req, { cache: 'no-store' })
         .then((res) => {
           if (res && res.ok) {
             const copy = res.clone();
@@ -208,8 +208,9 @@ function adminPwaPlugin(): Plugin {
   const adminBasePath = resolveAdminBasePath()
   const manifestUrlPath = `${adminBasePath}-manifest.webmanifest`
   const swUrlPath = `${adminBasePath}-sw.js`
+  const buildVersion = Date.now().toString(36)
   const manifestBody = buildAdminManifestJson(adminBasePath)
-  const swBody = buildAdminServiceWorkerSource(adminBasePath)
+  const swBody = buildAdminServiceWorkerSource(adminBasePath, buildVersion)
 
   return {
     name: 'gvk-admin-pwa',

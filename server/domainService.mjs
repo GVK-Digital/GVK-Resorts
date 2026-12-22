@@ -544,7 +544,7 @@ export async function upsertCustomer({ fullName, phone, email }) {
  * Returns full-month calendar availability merged from DB & active bookings.
  * When `includeDetails = false` (public), strictly omits all customer PII.
  */
-export async function getMonthCalendarData(monthStr, { includeDetails = false } = {}) {
+export async function getMonthCalendarData(monthStr, { includeDetails = false, bypassCache = false } = {}) {
   const dateKeys = getMonthDateKeys(monthStr);
   if (dateKeys.length === 0) {
     return { month: monthStr, todayIST: getTodayIST(), days: [] };
@@ -641,6 +641,55 @@ export async function getMonthCalendarData(monthStr, { includeDetails = false } 
     return { month: monthStr, todayIST, days };
   };
 
-  if (includeDetails) return loader();
+  if (includeDetails || bypassCache) return loader();
   return getCachedOrCompute(`month:${monthStr}`, loader);
+}
+
+/**
+ * Lightweight availability fingerprint so public booking calendars can detect
+ * admin blocks, releases, new bookings, or cancellations without full payload polling.
+ */
+export async function getAvailabilityStamp(monthStr = '') {
+  const availCol = getAvailabilityCollection();
+  const bookingsCol = getBookingsCollection();
+  const monthFilter =
+    monthStr && /^\d{4}-\d{2}$/.test(String(monthStr))
+      ? { date: { $regex: `^${String(monthStr)}-` } }
+      : null;
+
+  const [monthAvailDocs, totalAvailCount, latestAvail, activeBookingCount, latestBooking] =
+    await Promise.all([
+      monthFilter
+        ? availCol
+            .find(monthFilter, {
+              projection: { _id: 0, date: 1, status: 1, updatedAt: 1 },
+            })
+            .sort({ date: 1 })
+            .toArray()
+        : Promise.resolve([]),
+      availCol.countDocuments({}),
+      availCol.findOne({}, { sort: { updatedAt: -1 }, projection: { _id: 0, updatedAt: 1, date: 1, status: 1 } }),
+      bookingsCol.countDocuments({
+        isDeleted: { $ne: true },
+        $or: [
+          { bookingStatus: { $in: ['pending', 'confirmed'] } },
+          { status: { $in: ['pending', 'confirmed'] } },
+        ],
+      }),
+      bookingsCol.findOne(
+        { isDeleted: { $ne: true } },
+        { sort: { updatedAt: -1 }, projection: { _id: 0, updatedAt: 1, bookingStatus: 1, status: 1 } }
+      ),
+    ]);
+
+  const raw = JSON.stringify({
+    month: monthFilter ? String(monthStr) : '',
+    monthAvailDocs,
+    totalAvailCount,
+    latestAvail,
+    activeBookingCount,
+    latestBooking,
+  });
+
+  return crypto.createHash('sha1').update(raw).digest('hex').slice(0, 16);
 }

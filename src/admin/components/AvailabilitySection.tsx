@@ -9,7 +9,7 @@ import {
   Layers,
   AlertCircle,
 } from 'lucide-react';
-import { adminFetch, formatDateTimeIST, formatINR, formatShortDate, getCachedAdminData } from '../api';
+import { adminFetch, formatDateTimeIST, formatINR, formatShortDate, getCachedAdminData, setCachedAdminData } from '../api';
 import AdminDatePicker from './AdminDatePicker';
 import AdminSelect from './AdminSelect';
 import type { AvailabilityFilterPreset, CalendarDayInfo } from '../types';
@@ -298,25 +298,54 @@ export default function AvailabilitySection({
       }
 
       // Optimistically reflect updated dates in the calendar immediately
-      const affected = new Set(res.updatedDates || payload.dates || (payload.date ? [payload.date] : []));
+      const affectedList: string[] =
+        res.updatedDates || payload.dates || (payload.date ? [String(payload.date)] : []);
+      const affected = new Set<string>(affectedList);
       if (affected.size > 0) {
         const isAvailable = (res.status || payload.status) === 'available';
-        setDays((prev) =>
-          prev.map((d) => {
+        const nextState: CalendarDayInfo['state'] = isAvailable ? 'available' : 'blocked';
+        const appliedReason = String(res.reason || payload.reason || 'Blocked');
+        const appliedNote = String(payload.note || '');
+        setDays((prev) => {
+          const nextDays: CalendarDayInfo[] = prev.map((d) => {
             if (!affected.has(d.date)) return d;
             return {
               ...d,
-              state: isAvailable ? 'available' : 'blocked',
+              state: d.isPast ? d.state : nextState,
               available: isAvailable && !d.isPast,
-              reason: isAvailable ? '' : res.reason || payload.reason || 'Blocked',
-              note: isAvailable ? '' : payload.note || '',
+              reason: isAvailable ? '' : appliedReason,
+              note: isAvailable ? '' : appliedNote,
               booking: undefined,
             };
-          })
-        );
-        if (isAvailable) {
-          setUpcomingOccupied((prev) => prev.filter((item) => !affected.has(item.date)));
-        }
+          });
+          setUpcomingOccupied((prevUpcoming) => {
+            let nextUpcoming = prevUpcoming.filter((item) => !affected.has(item.date));
+            if (!isAvailable) {
+              const additions = Array.from(affected)
+                .filter((dk) => dk >= todayIST)
+                .map((dk) => ({
+                  date: dk,
+                  status: 'blocked',
+                  reason: appliedReason,
+                  note: appliedNote,
+                }));
+              nextUpcoming = [...nextUpcoming, ...additions].sort((a, b) =>
+                String(a.date || '').localeCompare(String(b.date || ''))
+              );
+            }
+            const cachePath = `/api/admin/availability?month=${monthKey}`;
+            const existingCache = getCachedAdminData<{ ok: boolean; todayIST: string; days: CalendarDayInfo[]; upcomingOccupied: any[] }>(cachePath);
+            if (existingCache) {
+              setCachedAdminData(cachePath, {
+                ...existingCache,
+                days: nextDays,
+                upcomingOccupied: nextUpcoming,
+              });
+            }
+            return nextUpcoming;
+          });
+          return nextDays;
+        });
       }
 
       void loadAvailability(true);
@@ -825,10 +854,10 @@ export default function AvailabilitySection({
                                 `Marked ${selectedMultiDates.length} selected date(s) as unavailable.`
                               )
                             }
-                            className="w-full sm:flex-1 h-11 sm:h-10 px-4 bg-[#FF0008] hover:bg-[#D90007] text-[#FFFFFF] text-[14px] font-medium rounded-lg cursor-pointer inline-flex items-center justify-center gap-1.5"
+                            className="w-full sm:flex-1 h-11 sm:h-10 px-4 bg-[#FF0008] hover:bg-[#D90007] disabled:opacity-60 disabled:cursor-not-allowed text-[#FFFFFF] text-[14px] font-medium rounded-lg cursor-pointer inline-flex items-center justify-center gap-1.5"
                           >
                             <Ban className="size-4" />
-                            <span>Block {selectedMultiDates.length} Dates</span>
+                            <span>{submitting ? 'Blocking...' : `Block ${selectedMultiDates.length} Dates`}</span>
                           </button>
                           <button
                             type="button"
@@ -839,10 +868,10 @@ export default function AvailabilitySection({
                                 `Restored ${selectedMultiDates.length} date(s) to available.`
                               )
                             }
-                            className="w-full sm:flex-1 h-11 sm:h-10 px-4 bg-[#16A34A] hover:bg-[#15803D] text-[#FFFFFF] text-[14px] font-medium rounded-lg cursor-pointer inline-flex items-center justify-center gap-1.5"
+                            className="w-full sm:flex-1 h-11 sm:h-10 px-4 bg-[#16A34A] hover:bg-[#15803D] disabled:opacity-60 disabled:cursor-not-allowed text-[#FFFFFF] text-[14px] font-medium rounded-lg cursor-pointer inline-flex items-center justify-center gap-1.5"
                           >
                             <CheckCircle2 className="size-4" />
-                            <span>Mark Available</span>
+                            <span>{submitting ? 'Updating...' : 'Mark Available'}</span>
                           </button>
                         </>
                       ) : (
@@ -862,10 +891,10 @@ export default function AvailabilitySection({
                                   `${formatShortDate(selectedDayInfo.date)} marked UNAVAILABLE (${blockReason}).`
                                 )
                               }
-                              className="w-full sm:flex-1 h-11 sm:h-10 px-4 bg-[#FF0008] hover:bg-[#D90007] text-[#FFFFFF] text-[14px] font-medium rounded-lg cursor-pointer inline-flex items-center justify-center gap-1.5"
+                              className="w-full sm:flex-1 h-11 sm:h-10 px-4 bg-[#FF0008] hover:bg-[#D90007] disabled:opacity-60 disabled:cursor-not-allowed text-[#FFFFFF] text-[14px] font-medium rounded-lg cursor-pointer inline-flex items-center justify-center gap-1.5"
                             >
                               <Ban className="size-4" />
-                              <span>Mark Unavailable / Block</span>
+                              <span>{submitting ? 'Blocking...' : 'Mark Unavailable / Block'}</span>
                             </button>
                           )}
                           {selectedDayInfo.state === 'blocked' && (
@@ -878,15 +907,27 @@ export default function AvailabilitySection({
                                   `${formatShortDate(selectedDayInfo.date)} restored to AVAILABLE.`
                                 )
                               }
-                              className="w-full sm:flex-1 h-11 sm:h-10 px-4 bg-[#16A34A] hover:bg-[#15803D] text-[#FFFFFF] text-[14px] font-medium rounded-lg cursor-pointer inline-flex items-center justify-center gap-1.5"
+                              className="w-full sm:flex-1 h-11 sm:h-10 px-4 bg-[#16A34A] hover:bg-[#15803D] disabled:opacity-60 disabled:cursor-not-allowed text-[#FFFFFF] text-[14px] font-medium rounded-lg cursor-pointer inline-flex items-center justify-center gap-1.5"
                             >
                               <CheckCircle2 className="size-4" />
-                              <span>Restore to Available</span>
+                              <span>{submitting ? 'Restoring...' : 'Restore to Available'}</span>
                             </button>
                           )}
                         </>
                       )}
                     </div>
+                    {error && (
+                      <div role="alert" className="p-2.5 rounded-lg bg-[#FFF5F5] border border-[#FF0008]/30 text-[#FF0008] text-[12.5px] font-medium flex items-start gap-2">
+                        <AlertCircle className="size-4 shrink-0 mt-0.5" />
+                        <span>{error}</span>
+                      </div>
+                    )}
+                    {feedback && (
+                      <div className="p-2.5 rounded-lg bg-[#F0FDF4] border border-[#16A34A]/30 text-[#16A34A] text-[12.5px] font-medium flex items-center gap-2">
+                        <CheckCircle2 className="size-4 shrink-0" />
+                        <span>{feedback}</span>
+                      </div>
+                    )}
                   </div>
                 )}
               </>
@@ -943,9 +984,9 @@ export default function AvailabilitySection({
                     `Blocked range ${rangeStart} to ${rangeEnd}.`
                   )
                 }
-                className="w-full sm:flex-1 h-11 sm:h-10 px-4 bg-[#253775] hover:bg-[#1D2B5C] disabled:opacity-50 text-[#FFFFFF] text-[14px] font-medium rounded-lg cursor-pointer inline-flex items-center justify-center"
+                className="w-full sm:flex-1 h-11 sm:h-10 px-4 bg-[#253775] hover:bg-[#1D2B5C] disabled:opacity-50 disabled:cursor-not-allowed text-[#FFFFFF] text-[14px] font-medium rounded-lg cursor-pointer inline-flex items-center justify-center"
               >
-                Block Range
+                {submitting ? 'Blocking...' : 'Block Range'}
               </button>
               <button
                 type="button"
@@ -956,9 +997,9 @@ export default function AvailabilitySection({
                     `Restored range ${rangeStart} to ${rangeEnd} to Available.`
                   )
                 }
-                className="w-full sm:flex-1 h-11 sm:h-10 px-4 bg-[#FFFFFF] border border-[#16A34A] text-[#16A34A] hover:bg-[#F0FDF4] disabled:opacity-50 text-[14px] font-medium rounded-lg cursor-pointer inline-flex items-center justify-center"
+                className="w-full sm:flex-1 h-11 sm:h-10 px-4 bg-[#FFFFFF] border border-[#16A34A] text-[#16A34A] hover:bg-[#F0FDF4] disabled:opacity-50 disabled:cursor-not-allowed text-[14px] font-medium rounded-lg cursor-pointer inline-flex items-center justify-center"
               >
-                Mark Range Available
+                {submitting ? 'Updating...' : 'Mark Range Available'}
               </button>
             </div>
           </div>
