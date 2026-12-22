@@ -14,6 +14,7 @@ import { adminFetch, downloadAdminCsv, formatDateTimeIST, formatINR, formatShort
 import AdminDatePicker from './AdminDatePicker';
 import AdminDateRangePicker from './AdminDateRangePicker';
 import AdminSelect, { type AdminSelectOptionStyle } from './AdminSelect';
+import ContactActionButtons from './ContactActionButtons';
 import type {
   BookingRecord,
   BookingsFilterPreset,
@@ -186,6 +187,10 @@ export default function BookingsSection({
 
   const detailBookingRef = useRef<BookingRecord | null>(null);
   detailBookingRef.current = detailBooking;
+  const bookingsListRef = useRef<BookingRecord[]>(bookings);
+  bookingsListRef.current = bookings;
+  const detailSessionIdRef = useRef(0);
+  const activeModalBookingRef = useRef('');
   const nextStatusRef = useRef<BookingStatus>('Confirmed');
   nextStatusRef.current = nextStatus;
   const savingDetailRef = useRef(false);
@@ -292,6 +297,17 @@ export default function BookingsSection({
     void loadBookings(false);
   }, [loadBookings]);
 
+  const closeDetailModal = useCallback(() => {
+    detailSessionIdRef.current += 1;
+    activeModalBookingRef.current = '';
+    const shouldReturn = openedViaExternalRef;
+    setOpenedViaExternalRef(false);
+    setDetailBooking(null);
+    if (shouldReturn && onCloseInitialBookingModal) {
+      onCloseInitialBookingModal();
+    }
+  }, [openedViaExternalRef, onCloseInitialBookingModal]);
+
   const openBookingDetail = useCallback(
     async (
       bookingRef: string,
@@ -299,13 +315,18 @@ export default function BookingsSection({
       previewBooking?: BookingRecord,
       overrideNextStatus?: BookingStatus
     ) => {
+      let reqSessionId = detailSessionIdRef.current;
       if (!silent) {
+        reqSessionId = ++detailSessionIdRef.current;
+        activeModalBookingRef.current = bookingRef;
         setDetailError('');
         setDetailFeedback('');
         setCancelReason('');
         setAddPaymentAmt('');
         setAddPaymentNote('');
         setNewInternalNote('');
+      } else if (!detailBookingRef.current || detailBookingRef.current.bookingRef !== bookingRef) {
+        return;
       }
 
       const url = `/api/admin/bookings/${encodeURIComponent(bookingRef)}`;
@@ -328,7 +349,7 @@ export default function BookingsSection({
           setDetailPayments([]);
           setDetailNotes([]);
         } else {
-          const fromList = bookings.find((b) => b.bookingRef === bookingRef);
+          const fromList = bookingsListRef.current.find((b) => b.bookingRef === bookingRef);
           if (fromList) {
             setDetailBooking(fromList);
             setNextStatus(overrideNextStatus || fromList.bookingStatus);
@@ -345,6 +366,12 @@ export default function BookingsSection({
           payments: PaymentRecord[];
           notes: InternalNoteRecord[];
         }>(url);
+        if (detailSessionIdRef.current !== reqSessionId || activeModalBookingRef.current !== bookingRef) {
+          return;
+        }
+        if (silent && (!detailBookingRef.current || detailBookingRef.current.bookingRef !== bookingRef)) {
+          return;
+        }
         const prevOpen = detailBookingRef.current;
         const userEditedDropdown =
           silent &&
@@ -360,12 +387,12 @@ export default function BookingsSection({
         setDetailPayments(data.payments || []);
         setDetailNotes(data.notes || []);
       } catch (err: any) {
-        if (!silent) {
+        if (!silent && detailSessionIdRef.current === reqSessionId && activeModalBookingRef.current === bookingRef) {
           setDetailError(err?.message || 'Failed to load booking details.');
         }
       }
     },
-    [bookings]
+    []
   );
 
   useEffect(() => {
@@ -377,13 +404,16 @@ export default function BookingsSection({
     }
   }, [refreshTrigger, loadBookings, openBookingDetail]);
 
+  const onClearInitialBookingRefLatest = useRef(onClearInitialBookingRef);
+  onClearInitialBookingRefLatest.current = onClearInitialBookingRef;
+
   useEffect(() => {
     if (initialBookingRef) {
       setOpenedViaExternalRef(true);
       openBookingDetail(initialBookingRef);
-      if (onClearInitialBookingRef) onClearInitialBookingRef();
+      if (onClearInitialBookingRefLatest.current) onClearInitialBookingRefLatest.current();
     }
-  }, [initialBookingRef, openBookingDetail, onClearInitialBookingRef]);
+  }, [initialBookingRef, openBookingDetail]);
 
   const handleUpdateBooking = async (payload: Record<string, any>, successMsg: string) => {
     if (!detailBooking) return;
@@ -828,18 +858,26 @@ export default function BookingsSection({
                 </div>
               </div>
 
-              {/* Zone 4: Clear Primary Tap Target */}
-              <button
-                type="button"
-                onClick={() => {
-                  setOpenedViaExternalRef(false);
-                  openBookingDetail(b.bookingRef, false, b);
-                }}
-                className="w-full py-2 px-3 border border-[#E5E5E5] hover:border-[#253775] text-[#253775] rounded-lg text-[12.5px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer bg-[#FFFFFF] hover:bg-[#F5F7FF] transition-colors"
-              >
-                <Eye className="size-3.5" />
-                <span>View &amp; Manage Booking</span>
-              </button>
+              {/* Zone 4: Contact & Primary Tap Target */}
+              <div className="space-y-2">
+                <ContactActionButtons
+                  phone={b.phone}
+                  email={b.email}
+                  name={b.guestName}
+                  variant="mobile"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpenedViaExternalRef(false);
+                    openBookingDetail(b.bookingRef, false, b);
+                  }}
+                  className="w-full py-2 px-3 border border-[#E5E5E5] hover:border-[#253775] text-[#253775] rounded-lg text-[12.5px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer bg-[#FFFFFF] hover:bg-[#F5F7FF] transition-colors"
+                >
+                  <Eye className="size-3.5" />
+                  <span>View &amp; Manage Booking</span>
+                </button>
+              </div>
             </div>
             );
           })
@@ -884,6 +922,13 @@ export default function BookingsSection({
                       <div className="font-medium text-[#20242B] truncate">{b.guestName}</div>
                       <div className="text-[11.5px] text-[#737373]">{b.phone}</div>
                       <div className="text-[11px] text-[#737373] truncate">{b.email}</div>
+                      <ContactActionButtons
+                        phone={b.phone}
+                        email={b.email}
+                        name={b.guestName}
+                        variant="table"
+                        className="mt-1.5"
+                      />
                     </td>
                     <td className="py-3 px-2 max-w-[120px] text-[#20242B]">
                       <div className="truncate font-medium">{b.experienceTitle}</div>
@@ -962,13 +1007,9 @@ export default function BookingsSection({
               </div>
               <button
                 type="button"
-                onClick={() => {
-                  const shouldReturn = openedViaExternalRef;
-                  setOpenedViaExternalRef(false);
-                  setDetailBooking(null);
-                  if (shouldReturn && onCloseInitialBookingModal) {
-                    onCloseInitialBookingModal();
-                  }
+                onClick={(e) => {
+                  e.stopPropagation();
+                  closeDetailModal();
                 }}
                 className="p-1.5 text-[#737373] hover:text-[#20242B] rounded-lg hover:bg-[#F5F5F5] cursor-pointer"
                 aria-label="Close booking details"
@@ -997,6 +1038,13 @@ export default function BookingsSection({
                     <div className="font-semibold text-[#20242B] mt-0.5">{detailBooking.guestName}</div>
                     <div className="text-[#20242B] text-[13px]">{detailBooking.phone}</div>
                     <div className="text-[#737373] text-[12.5px]">{detailBooking.email}</div>
+                    <ContactActionButtons
+                      phone={detailBooking.phone}
+                      email={detailBooking.email}
+                      name={detailBooking.guestName}
+                      variant="table"
+                      className="mt-2"
+                    />
                   </div>
                   <div>
                     <div className="text-[12px] font-medium text-[#737373]">Reservation</div>

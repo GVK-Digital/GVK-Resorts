@@ -10,6 +10,7 @@ import {
   Users,
 } from 'lucide-react';
 import { adminFetch, formatDateTimeIST, formatINR, formatShortDate, getCachedAdminData } from '../api';
+import ContactActionButtons from './ContactActionButtons';
 import type { BookingRecord, CustomerRecord, EnquiryRecord, PaymentRecord } from '../types';
 
 interface CustomersSectionProps {
@@ -45,6 +46,8 @@ export default function CustomersSection({
 
   const profileIdRef = useRef<string>('');
   profileIdRef.current = profile?.customer?.customerId || '';
+  const profileSessionIdRef = useRef(0);
+  const activeCustomerIdRef = useRef('');
   const editNotesRef = useRef<string>('');
   editNotesRef.current = editNotes;
   const savingRef = useRef(false);
@@ -68,12 +71,24 @@ export default function CustomersSection({
     }
   }, [searchQ]);
 
+  const closeProfileModal = useCallback(() => {
+    profileSessionIdRef.current += 1;
+    activeCustomerIdRef.current = '';
+    setProfile(null);
+    setLoadingProfileHistory(false);
+  }, []);
+
   const openProfile = useCallback(
     async (customerId: string, previewCustomer?: CustomerRecord, silent = false) => {
+      let reqSessionId = profileSessionIdRef.current;
       if (!silent) {
+        reqSessionId = ++profileSessionIdRef.current;
+        activeCustomerIdRef.current = customerId;
         setFeedback('');
         setNoteError('');
         setListError('');
+      } else if (profileIdRef.current !== customerId) {
+        return;
       }
       const url = `/api/admin/customers/${encodeURIComponent(customerId)}`;
       if (!silent) {
@@ -120,6 +135,9 @@ export default function CustomersSection({
           enquiries: EnquiryRecord[];
           payments: PaymentRecord[];
         }>(url);
+        if (profileSessionIdRef.current !== reqSessionId || activeCustomerIdRef.current !== customerId) {
+          return;
+        }
         const prevNoteVal = profile?.customer?.notes || '';
         const userEditedNote = silent && editNotesRef.current !== prevNoteVal;
         setProfile(data);
@@ -127,13 +145,15 @@ export default function CustomersSection({
           setEditNotes(data.customer.notes || '');
         }
       } catch (err: any) {
-        if (!silent) {
+        if (!silent && profileSessionIdRef.current === reqSessionId && activeCustomerIdRef.current === customerId) {
           const msg = err?.message || 'Failed to load customer profile.';
           setNoteError(msg);
           setListError(msg);
         }
       } finally {
-        if (!silent) setLoadingProfileHistory(false);
+        if (!silent && profileSessionIdRef.current === reqSessionId) {
+          setLoadingProfileHistory(false);
+        }
       }
     },
     [profile?.customer?.notes]
@@ -271,14 +291,22 @@ export default function CustomersSection({
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={() => openProfile(c.customerId, c)}
-                className="w-full py-2 px-3 border border-[#E5E5E5] hover:border-[#253775] rounded-lg bg-[#FFFFFF] hover:bg-[#F5F7FF] text-[12.5px] font-semibold text-[#253775] flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
-              >
-                <Eye className="size-3.5" />
-                <span>View Profile &amp; History</span>
-              </button>
+              <div className="space-y-2">
+                <ContactActionButtons
+                  phone={c.primaryPhone || c.phones?.[0]}
+                  email={c.primaryEmail || c.emails?.[0]}
+                  name={c.fullName}
+                  variant="mobile"
+                />
+                <button
+                  type="button"
+                  onClick={() => openProfile(c.customerId, c)}
+                  className="w-full py-2 px-3 border border-[#E5E5E5] hover:border-[#253775] rounded-lg bg-[#FFFFFF] hover:bg-[#F5F7FF] text-[12.5px] font-semibold text-[#253775] flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <Eye className="size-3.5" />
+                  <span>View Profile &amp; History</span>
+                </button>
+              </div>
             </div>
           ))
         )}
@@ -287,16 +315,16 @@ export default function CustomersSection({
       {/* Customers Directory Table (Desktop / Tablet) */}
       <div className="hidden md:block bg-[#FFFFFF] border border-[#E5E5E5] rounded-xl overflow-hidden shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
         <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-[13.5px]">
+          <table className="w-full text-left border-collapse text-[13px]">
             <thead className="bg-[#F5F5F5]/80 border-b border-[#E5E5E5] text-[11.5px] uppercase tracking-[0.04em] font-semibold text-[#737373]">
               <tr>
-                <th className="py-3 px-4">Customer Name</th>
-                <th className="py-3 px-4">Phone</th>
-                <th className="py-3 px-4">Email</th>
-                <th className="py-3 px-4">Total Bookings</th>
-                <th className="py-3 px-4">Last Booking Date</th>
-                <th className="py-3 px-4">Enquiries</th>
-                <th className="py-3 px-4 text-right">Profile</th>
+                <th className="py-3 px-2.5">Customer Name</th>
+                <th className="py-3 px-2.5">Phone</th>
+                <th className="py-3 px-2.5">Email</th>
+                <th className="py-3 px-2.5">Total Bookings</th>
+                <th className="py-3 px-2.5">Last Booking Date</th>
+                <th className="py-3 px-2.5">Enquiries</th>
+                <th className="py-3 px-2.5 text-right">Profile</th>
               </tr>
             </thead>
             <tbody>
@@ -312,30 +340,39 @@ export default function CustomersSection({
                     key={c.customerId}
                     className="border-b border-[#E5E5E5] last:border-b-0 hover:bg-[#F5F5F5]/65 transition-colors"
                   >
-                    <td className="py-3.5 px-4 font-semibold text-[#20242B]">
+                    <td className="py-3.5 px-2.5 font-semibold text-[#20242B]">
                       {c.fullName}
                       <div className="text-[11.5px] font-mono font-medium text-[#253775] mt-0.5">
                         {c.customerId}
                       </div>
+                      <ContactActionButtons
+                        phone={c.primaryPhone || c.phones?.[0]}
+                        email={c.primaryEmail || c.emails?.[0]}
+                        name={c.fullName}
+                        variant="table"
+                        className="mt-1.5"
+                      />
                     </td>
-                    <td className="py-3.5 px-4 whitespace-nowrap text-[#20242B] tabular-nums">
+                    <td className="py-3.5 px-2.5 whitespace-nowrap text-[#20242B] tabular-nums">
                       {c.primaryPhone || '—'}
                     </td>
-                    <td className="py-3.5 px-4 text-[#737373]">{c.primaryEmail || '—'}</td>
-                    <td className="py-3.5 px-4 font-semibold text-[#20242B] tabular-nums">
+                    <td className="py-3.5 px-2.5 max-w-[175px] truncate text-[#737373]" title={c.primaryEmail || ''}>
+                      {c.primaryEmail || '—'}
+                    </td>
+                    <td className="py-3.5 px-2.5 font-semibold text-[#20242B] tabular-nums">
                       {c.totalBookings}
                     </td>
-                    <td className="py-3.5 px-4 whitespace-nowrap text-[#737373]">
+                    <td className="py-3.5 px-2.5 whitespace-nowrap text-[#737373]">
                       {c.lastBookingDate ? formatShortDate(c.lastBookingDate) : '—'}
                     </td>
-                    <td className="py-3.5 px-4 text-[#737373] tabular-nums">
+                    <td className="py-3.5 px-2.5 text-[#737373] tabular-nums">
                       {c.totalEnquiries}
                     </td>
-                    <td className="py-3.5 px-4 text-right">
+                    <td className="py-3.5 px-2.5 text-right whitespace-nowrap">
                       <button
                         type="button"
                         onClick={() => openProfile(c.customerId, c)}
-                        className="px-3 py-1.5 border border-[#E5E5E5] hover:border-[#253775] rounded-lg bg-[#FFFFFF] text-[12.5px] font-medium text-[#20242B] inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                        className="px-2.5 py-1.5 border border-[#E5E5E5] hover:border-[#253775] rounded-lg bg-[#FFFFFF] text-[12px] font-medium text-[#20242B] inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
                       >
                         <Eye className="size-3.5 text-[#253775]" />
                         <span>View Profile</span>
@@ -364,7 +401,7 @@ export default function CustomersSection({
               </div>
               <button
                 type="button"
-                onClick={() => setProfile(null)}
+                onClick={closeProfileModal}
                 className="p-1.5 rounded-lg text-[#737373] hover:text-[#20242B] hover:bg-[#F5F5F5] cursor-pointer transition-colors"
                 aria-label="Close customer modal"
               >
@@ -409,6 +446,13 @@ export default function CustomersSection({
                       .join(', ') || '—'}
                   </div>
                 </div>
+                <ContactActionButtons
+                  phone={profile.customer.primaryPhone || profile.customer.phones?.[0]}
+                  email={profile.customer.primaryEmail || profile.customer.emails?.[0]}
+                  name={profile.customer.fullName}
+                  variant="modal"
+                  className="sm:col-span-2 pt-2 border-t border-[#E5E5E5]/70"
+                />
               </div>
 
               <div>

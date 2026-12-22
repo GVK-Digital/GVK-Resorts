@@ -13,6 +13,7 @@ import {
 import { adminFetch, formatDateTimeIST, formatShortDate, getCachedAdminData } from '../api';
 import AdminDatePicker from './AdminDatePicker';
 import AdminSelect from './AdminSelect';
+import ContactActionButtons from './ContactActionButtons';
 import type { EnquiriesFilterPreset, EnquiryRecord, EnquiryStatus, EnquiryType } from '../types';
 
 function filterEnquiriesFromCache(
@@ -419,6 +420,13 @@ export default function EnquiriesSection({
                     <span className="tabular-nums">{enq.phone}</span>
                     {enq.email && <span className="text-[#737373]">{enq.email}</span>}
                   </div>
+                  <ContactActionButtons
+                    phone={enq.phone}
+                    email={enq.email}
+                    name={enq.fullName}
+                    variant="mobile"
+                    className="pt-1.5"
+                  />
                   {enq.followUpDate && (
                     <div className="text-[11.5px] text-[#253775] font-medium pt-0.5">
                       Follow-up: {formatShortDate(enq.followUpDate)}
@@ -530,10 +538,17 @@ export default function EnquiriesSection({
                           </div>
                         )}
                       </td>
-                      <td className="py-3 px-2.5 max-w-[170px]">
+                      <td className="py-3 px-2.5 max-w-[180px]">
                         <div className="font-semibold text-[#20242B] truncate">{enq.fullName}</div>
                         <div className="text-[12px] text-[#737373] tabular-nums">{enq.phone}</div>
                         <div className="text-[11.5px] text-[#737373] truncate">{enq.email}</div>
+                        <ContactActionButtons
+                          phone={enq.phone}
+                          email={enq.email}
+                          name={enq.fullName}
+                          variant="table"
+                          className="mt-1.5"
+                        />
                       </td>
                       <td className="py-3 px-2.5 max-w-[115px] text-[#737373] text-[12.5px]">
                         {enq.enquiryType || 'General Enquiry'}
@@ -681,6 +696,12 @@ export default function EnquiriesSection({
                     <strong>Email:</strong> {selectedEnq.email}
                   </span>
                 </div>
+                <ContactActionButtons
+                  phone={selectedEnq.phone}
+                  email={selectedEnq.email}
+                  name={selectedEnq.fullName}
+                  variant="modal"
+                />
                 <div className="text-[12px] text-[#737373]">
                   Submitted {formatDateTimeIST(selectedEnq.createdAt)}
                 </div>
